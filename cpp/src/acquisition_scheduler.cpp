@@ -6,17 +6,62 @@
  */
 
 #include "acquisition_scheduler.hpp"
+#include "compression.hpp"
 #include "logger.hpp"
 #include <chrono>
 #include <algorithm>
 #include <thread>
+#include <iostream>
+#include <iomanip>
+#include <ctime>
 
 namespace ecoWatt {
+
+// SampleBuffer implementation
+void SampleBuffer::push(const AcquisitionSample& sample) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    buffer_[head_] = sample;
+    head_ = (head_ + 1) % CAPACITY;
+    
+    if (size_ < CAPACITY) {
+        size_++;
+    }
+}
+
+std::vector<AcquisitionSample> SampleBuffer::getAllSamples() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    
+    std::vector<AcquisitionSample> result;
+    result.reserve(size_);
+    
+    if (size_ == 0) {
+        return result;
+    }
+    
+    // Calculate starting position (oldest sample)
+    size_t start = (size_ == CAPACITY) ? head_ : 0;
+    
+    // Copy samples in chronological order
+    for (size_t i = 0; i < size_; ++i) {
+        size_t index = (start + i) % CAPACITY;
+        result.push_back(buffer_[index]);
+    }
+    
+    return result;
+}
+
+void SampleBuffer::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    size_ = 0;
+    head_ = 0;
+}
 
 // Constructor
 AcquisitionScheduler::AcquisitionScheduler(SharedPtr<ProtocolAdapter> protocol_adapter,
                                          const ConfigManager& config)
-    : protocol_adapter_(protocol_adapter), max_buffer_size_(10000) {
+    : protocol_adapter_(protocol_adapter), 
+      last_buffer_output_(std::chrono::system_clock::now()) {
     
     // Get configuration
     config_ = config.getAcquisitionConfig();
@@ -33,8 +78,6 @@ AcquisitionScheduler::~AcquisitionScheduler() {
 
 // Start polling
 void AcquisitionScheduler::startPolling() {
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
-    
     if (polling_active_.load()) {
         LOG_WARN("AcquisitionScheduler already polling");
         return;
@@ -75,7 +118,6 @@ void AcquisitionScheduler::setMinimumRegisters(const std::vector<RegisterAddress
 
 // Configure registers
 void AcquisitionScheduler::configureRegisters(const std::map<RegisterAddress, RegisterConfig>& register_configs) {
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
     register_configs_ = register_configs;
 }
 
@@ -151,36 +193,7 @@ bool AcquisitionScheduler::performWriteOperation(RegisterAddress register_addres
     }
 }
 
-// Get recent samples
-std::vector<AcquisitionSample> AcquisitionScheduler::getRecentSamples(size_t count) {
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
-    
-    std::vector<AcquisitionSample> result;
-    size_t num_samples = (count < sample_buffer_.size()) ? count : sample_buffer_.size();
-    
-    if (num_samples > 0) {
-        auto start_it = sample_buffer_.end() - num_samples;
-        result.assign(start_it, sample_buffer_.end());
-    }
-    
-    return result;
-}
 
-// Get samples by register
-std::vector<AcquisitionSample> AcquisitionScheduler::getSamplesByRegister(RegisterAddress register_address, size_t count) {
-    std::lock_guard<std::mutex> lock(buffer_mutex_);
-    
-    std::vector<AcquisitionSample> result;
-    
-    for (auto it = sample_buffer_.rbegin(); it != sample_buffer_.rend() && result.size() < count; ++it) {
-        if (it->register_address == register_address) {
-            result.push_back(*it);
-        }
-    }
-    
-    std::reverse(result.begin(), result.end());
-    return result;
-}
 
 // Reset statistics
 void AcquisitionScheduler::resetStatistics() {
@@ -195,6 +208,10 @@ void AcquisitionScheduler::pollingLoop() {
     while (!stop_requested_.load()) {
         try {
             performPollCycle();
+            
+            // Process circular buffer for periodic output
+            processCircularBuffer();
+            
         } catch (const std::exception& e) {
             LOG_ERROR("Error in polling cycle: {}", e.what());
             notifyError(e.what());
@@ -212,11 +229,8 @@ void AcquisitionScheduler::performPollCycle() {
     std::vector<RegisterAddress> addresses_to_read;
     
     // Collect all configured register addresses
-    {
-        std::lock_guard<std::mutex> lock(buffer_mutex_);
-        for (const auto& pair : register_configs_) {
-            addresses_to_read.push_back(pair.first);
-        }
+    for (const auto& pair : register_configs_) {
+        addresses_to_read.push_back(pair.first);
     }
     
     // Add minimum registers if not already included
@@ -251,16 +265,8 @@ void AcquisitionScheduler::performPollCycle() {
 
 // Store sample
 void AcquisitionScheduler::storeSample(const AcquisitionSample& sample) {
-    // Store in buffer
-    {
-        std::lock_guard<std::mutex> lock(buffer_mutex_);
-        sample_buffer_.push_back(sample);
-        
-        // Keep buffer size under limit
-        while (sample_buffer_.size() > max_buffer_size_) {
-            sample_buffer_.pop_front();
-        }
-    }
+    // Store in circular buffer for periodic output
+    circular_buffer_.push(sample);
     
     // Notify callbacks
     {
@@ -315,6 +321,57 @@ std::vector<std::vector<RegisterAddress>> AcquisitionScheduler::groupConsecutive
     }
     
     return groups;
+}
+
+// Process circular buffer - print and clear samples every 15 seconds
+void AcquisitionScheduler::processCircularBuffer() {
+    auto now = std::chrono::system_clock::now();
+    auto time_since_last = std::chrono::duration_cast<Duration>(now - last_buffer_output_);
+    
+    if (time_since_last >= BUFFER_OUTPUT_INTERVAL) {
+        auto samples = circular_buffer_.getAllSamples();
+        
+        if (!samples.empty()) {
+            LOG_INFO("=== Buffer Output ({} samples) ===", samples.size());
+            
+            // Perform compression with statistics
+            auto compression_stats = DeltaCompression::compressWithStats(samples);
+            
+            for (const auto& sample : samples) {
+                // Convert timestamp to readable format
+                auto time_t = std::chrono::system_clock::to_time_t(sample.timestamp);
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    sample.timestamp.time_since_epoch()) % 1000;
+                
+                // Save current stream state
+                auto old_fill = std::cout.fill();
+                auto old_width = std::cout.width();
+                auto old_flags = std::cout.flags();
+                
+                std::cout << std::put_time(std::localtime(&time_t), "%Y-%m-%d %H:%M:%S")
+                         << "." << std::setfill('0') << std::setw(3) << ms.count();
+                
+                // Reset stream state immediately after milliseconds
+                std::cout.fill(old_fill);
+                std::cout.width(old_width);
+                std::cout.flags(old_flags);
+                
+                std::cout << " | " << sample.register_name 
+                         << " (0x" << std::hex << sample.register_address << std::dec << "): "
+                         << sample.scaled_value << " " << sample.unit
+                         << " (raw: " << sample.raw_value << ")" << std::endl;
+            }
+            
+            LOG_INFO("=== End Buffer Output ===");
+            
+            // Print compression report
+            DeltaCompression::printCompressionReport(compression_stats);
+        }
+        
+        // Clear the buffer and update timestamp
+        circular_buffer_.clear();
+        last_buffer_output_ = now;
+    }
 }
 
 } // namespace ecoWatt

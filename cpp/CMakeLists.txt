@@ -71,6 +71,7 @@ set(SOURCES
   src/modbus_frame.cpp
   src/http_client.cpp
   src/logger.cpp
+  src/compression.cpp
   src/main.cpp
 )
 
@@ -83,6 +84,7 @@ set(HEADERS
   include/modbus_frame.hpp
   include/http_client.hpp
   include/logger.hpp
+  include/compression.hpp
   include/types.hpp
   include/exceptions.hpp
 )

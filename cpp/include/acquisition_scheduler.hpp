@@ -17,9 +17,64 @@
 #include <atomic>
 #include <mutex>
 #include <functional>
-#include <deque>
 
 namespace ecoWatt {
+
+/**
+ * @brief Circular buffer for storing acquisition samples
+ */
+class SampleBuffer {
+public:
+    static constexpr size_t CAPACITY = 256;
+
+    /**
+     * @brief Constructor
+     */
+    SampleBuffer() : head_(0), size_(0) {
+        buffer_.resize(CAPACITY);
+    }
+
+    /**
+     * @brief Push a new sample into the buffer
+     * @param sample The sample to add
+     */
+    void push(const AcquisitionSample& sample);
+
+    /**
+     * @brief Get all samples currently in the buffer
+     * @return Vector of all samples in chronological order
+     */
+    std::vector<AcquisitionSample> getAllSamples() const;
+
+    /**
+     * @brief Clear all samples from the buffer
+     */
+    void clear();
+
+    /**
+     * @brief Get current number of samples in buffer
+     * @return Number of samples
+     */
+    size_t size() const { return size_; }
+
+    /**
+     * @brief Check if buffer is empty
+     * @return True if buffer is empty
+     */
+    bool empty() const { return size_ == 0; }
+
+    /**
+     * @brief Check if buffer is full
+     * @return True if buffer is at capacity
+     */
+    bool full() const { return size_ == CAPACITY; }
+
+private:
+    std::vector<AcquisitionSample> buffer_;
+    size_t head_;  // Next position to write
+    size_t size_;  // Current number of elements
+    mutable std::mutex mutex_;
+};
 
 /**
  * @brief Data acquisition scheduler with configurable polling
@@ -110,21 +165,7 @@ public:
      */
     bool performWriteOperation(RegisterAddress register_address, RegisterValue value);
 
-    /**
-     * @brief Get recent samples from internal buffer
-     * @param count Maximum number of samples to return
-     * @return Vector of recent samples
-     */
-    std::vector<AcquisitionSample> getRecentSamples(size_t count = 100);
 
-    /**
-     * @brief Get samples for specific register
-     * @param register_address Register address to filter by
-     * @param count Maximum number of samples to return
-     * @return Vector of samples for specified register
-     */
-    std::vector<AcquisitionSample> getSamplesByRegister(RegisterAddress register_address, 
-                                                       size_t count = 100);
 
     /**
      * @brief Get acquisition statistics
@@ -168,6 +209,11 @@ private:
     std::vector<std::vector<RegisterAddress>> groupConsecutiveRegisters(
         const std::vector<RegisterAddress>& addresses);
 
+    /**
+     * @brief Process circular buffer - print and clear samples every 15 seconds
+     */
+    void processCircularBuffer();
+
     // Dependencies
     SharedPtr<ProtocolAdapter> protocol_adapter_;
     std::map<RegisterAddress, RegisterConfig> register_configs_;
@@ -181,10 +227,10 @@ private:
     std::atomic<bool> stop_requested_{false};
     UniquePtr<std::thread> polling_thread_;
 
-    // Sample storage (internal buffer)
-    std::deque<AcquisitionSample> sample_buffer_;
-    mutable std::mutex buffer_mutex_;
-    size_t max_buffer_size_;
+    // Circular buffer for periodic processing
+    SampleBuffer circular_buffer_;
+    TimePoint last_buffer_output_;
+    static constexpr Duration BUFFER_OUTPUT_INTERVAL{15000}; // 15 seconds
 
     // Callbacks
     std::vector<SampleCallback> sample_callbacks_;
