@@ -82,6 +82,38 @@ private:
     static uint64_t decodeVarint(const std::vector<uint8_t>& data, size_t& offset);
 
     /**
+     * @brief Encode delta value with RLE compression
+     * @param delta Delta value to encode
+     * @param count Run length (1 if no run)
+     * @param output Output byte vector
+     */
+    static void encodeDeltaRLE(int64_t delta, size_t count, std::vector<uint8_t>& output);
+
+    /**
+     * @brief Decode delta value with RLE decompression
+     * @param data Input byte data
+     * @param offset Current read position (updated after read)
+     * @param delta Decoded delta value
+     * @param count Decoded run length
+     */
+    static void decodeDeltaRLE(const std::vector<uint8_t>& data, size_t& offset, int64_t& delta, size_t& count);
+
+    /**
+     * @brief Encode an array of deltas using RLE compression
+     * @param deltas Array of delta values
+     * @param output Output byte vector
+     */
+    static void encodeRLEArray(const std::vector<int64_t>& deltas, std::vector<uint8_t>& output);
+
+    /**
+     * @brief Decode an RLE-compressed array of deltas
+     * @param data Input byte data
+     * @param offset Current read position (updated after read)
+     * @param deltas Output vector for decoded deltas
+     */
+    static void decodeRLEArray(const std::vector<uint8_t>& data, size_t& offset, std::vector<int64_t>& deltas);
+
+    /**
      * @brief Encode a signed delta using zigzag encoding
      * @param delta Signed delta value
      * @return Zigzag encoded unsigned value

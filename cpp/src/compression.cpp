@@ -54,30 +54,38 @@ std::vector<uint8_t> DeltaCompression::compress(const std::vector<AcquisitionSam
         compressed.push_back(static_cast<uint8_t>(c));
     }
 
-    // Store deltas for remaining samples
+    // Store deltas with RLE for remaining samples
+    // First collect all deltas
+    std::vector<int64_t> time_deltas, addr_deltas, raw_deltas, scaled_deltas;
+    
     for (size_t i = 1; i < samples.size(); i++) {
         const auto& current = samples[i];
         const auto& previous = samples[i-1];
 
-        // Delta encoding for timestamp
+        // Calculate deltas
         auto curr_time = current.timestamp.time_since_epoch().count();
         auto prev_time = previous.timestamp.time_since_epoch().count();
-        int64_t time_delta = curr_time - prev_time;
-        encodeVarint(zigzagEncode(time_delta), compressed);
+        time_deltas.push_back(curr_time - prev_time);
 
-        // Delta encoding for register address
-        int64_t addr_delta = static_cast<int64_t>(current.register_address) - static_cast<int64_t>(previous.register_address);
-        encodeVarint(zigzagEncode(addr_delta), compressed);
+        addr_deltas.push_back(static_cast<int64_t>(current.register_address) - static_cast<int64_t>(previous.register_address));
 
-        // Delta encoding for raw value
-        int64_t raw_delta = current.raw_value - previous.raw_value;
-        encodeVarint(zigzagEncode(raw_delta), compressed);
+        raw_deltas.push_back(current.raw_value - previous.raw_value);
 
-        // Delta encoding for scaled value
         int64_t curr_scaled_fixed = static_cast<int64_t>(current.scaled_value * 1000000);
         int64_t prev_scaled_fixed = static_cast<int64_t>(previous.scaled_value * 1000000);
-        int64_t scaled_delta = curr_scaled_fixed - prev_scaled_fixed;
-        encodeVarint(zigzagEncode(scaled_delta), compressed);
+        scaled_deltas.push_back(curr_scaled_fixed - prev_scaled_fixed);
+    }
+
+    // Encode delta arrays with RLE
+    encodeRLEArray(time_deltas, compressed);
+    encodeRLEArray(addr_deltas, compressed);
+    encodeRLEArray(raw_deltas, compressed);
+    encodeRLEArray(scaled_deltas, compressed);
+
+    // Store string changes for remaining samples
+    for (size_t i = 1; i < samples.size(); i++) {
+        const auto& current = samples[i];
+        const auto& previous = samples[i-1];
 
         // For strings, only store if different from previous
         if (current.register_name != previous.register_name) {
@@ -154,30 +162,33 @@ std::vector<AcquisitionSample> DeltaCompression::decompress(const std::vector<ui
 
     samples.push_back(first);
 
-    // Read remaining samples using delta decoding
+    // Decode RLE-compressed delta arrays
+    std::vector<int64_t> time_deltas, addr_deltas, raw_deltas, scaled_deltas;
+    decodeRLEArray(data, offset, time_deltas);
+    decodeRLEArray(data, offset, addr_deltas);
+    decodeRLEArray(data, offset, raw_deltas);
+    decodeRLEArray(data, offset, scaled_deltas);
+
+    // Reconstruct remaining samples using decoded deltas
     for (size_t i = 1; i < count; i++) {
         AcquisitionSample current;
         const auto& previous = samples[i-1];
+        size_t delta_idx = i - 1; // Delta index for arrays
 
-        // Decode timestamp delta
-        int64_t time_delta = zigzagDecode(decodeVarint(data, offset));
+        // Apply timestamp delta
         auto prev_time = previous.timestamp.time_since_epoch().count();
-        // Add delta in the same units as system_clock
-        current.timestamp = TimePoint(TimePoint::duration(prev_time + time_delta));
+        current.timestamp = TimePoint(TimePoint::duration(prev_time + time_deltas[delta_idx]));
 
-        // Decode register address delta
-        int64_t addr_delta = zigzagDecode(decodeVarint(data, offset));
+        // Apply register address delta
         current.register_address = static_cast<RegisterAddress>(
-            static_cast<int64_t>(previous.register_address) + addr_delta);
+            static_cast<int64_t>(previous.register_address) + addr_deltas[delta_idx]);
 
-        // Decode raw value delta
-        int64_t raw_delta = zigzagDecode(decodeVarint(data, offset));
-        current.raw_value = static_cast<RegisterValue>(previous.raw_value + raw_delta);
+        // Apply raw value delta
+        current.raw_value = static_cast<RegisterValue>(previous.raw_value + raw_deltas[delta_idx]);
 
-        // Decode scaled value delta
-        int64_t scaled_delta = zigzagDecode(decodeVarint(data, offset));
+        // Apply scaled value delta
         int64_t prev_scaled_fixed = static_cast<int64_t>(previous.scaled_value * 1000000);
-        int64_t curr_scaled_fixed = prev_scaled_fixed + scaled_delta;
+        int64_t curr_scaled_fixed = prev_scaled_fixed + scaled_deltas[delta_idx];
         current.scaled_value = static_cast<double>(curr_scaled_fixed) / 1000000.0;
 
         // Decode register name
@@ -408,6 +419,89 @@ bool DeltaCompression::validateSamples(const std::vector<AcquisitionSample>& ori
     }
 
     return true;
+}
+
+void DeltaCompression::encodeDeltaRLE(int64_t delta, size_t count, std::vector<uint8_t>& output) {
+    // Encode zigzag delta
+    uint64_t encoded_delta = zigzagEncode(delta);
+    
+    // RLE format: if count > 1, use RLE encoding
+    if (count > 1) {
+        // RLE marker: high bit set in first varint indicates RLE
+        encodeVarint(encoded_delta | 0x8000000000000000ULL, output);
+        encodeVarint(count, output);
+    } else {
+        // Single value: just encode the delta (high bit clear)
+        encodeVarint(encoded_delta & 0x7FFFFFFFFFFFFFFFULL, output);
+    }
+}
+
+void DeltaCompression::decodeDeltaRLE(const std::vector<uint8_t>& data, size_t& offset, int64_t& delta, size_t& count) {
+    uint64_t first_varint = decodeVarint(data, offset);
+    
+    // Check RLE marker (high bit)
+    if (first_varint & 0x8000000000000000ULL) {
+        // RLE encoded: read count
+        uint64_t encoded_delta = first_varint & 0x7FFFFFFFFFFFFFFFULL;
+        count = static_cast<size_t>(decodeVarint(data, offset));
+        delta = zigzagDecode(encoded_delta);
+    } else {
+        // Single value
+        count = 1;
+        delta = zigzagDecode(first_varint);
+    }
+}
+
+void DeltaCompression::encodeRLEArray(const std::vector<int64_t>& deltas, std::vector<uint8_t>& output) {
+    if (deltas.empty()) {
+        // Encode empty array as count 0
+        encodeVarint(0, output);
+        return;
+    }
+    
+    // Encode array size first
+    encodeVarint(deltas.size(), output);
+    
+    // Apply RLE compression
+    size_t i = 0;
+    while (i < deltas.size()) {
+        int64_t current_delta = deltas[i];
+        size_t run_length = 1;
+        
+        // Count consecutive identical values
+        while (i + run_length < deltas.size() && deltas[i + run_length] == current_delta) {
+            run_length++;
+        }
+        
+        // Encode the delta and run length
+        encodeDeltaRLE(current_delta, run_length, output);
+        i += run_length;
+    }
+}
+
+void DeltaCompression::decodeRLEArray(const std::vector<uint8_t>& data, size_t& offset, std::vector<int64_t>& deltas) {
+    // Decode array size
+    size_t array_size = static_cast<size_t>(decodeVarint(data, offset));
+    
+    if (array_size == 0) {
+        deltas.clear();
+        return;
+    }
+    
+    deltas.clear();
+    deltas.reserve(array_size);
+    
+    // Decode RLE-compressed values
+    while (deltas.size() < array_size) {
+        int64_t delta;
+        size_t count;
+        decodeDeltaRLE(data, offset, delta, count);
+        
+        // Expand the run
+        for (size_t j = 0; j < count && deltas.size() < array_size; ++j) {
+            deltas.push_back(delta);
+        }
+    }
 }
 
 } // namespace ecoWatt
