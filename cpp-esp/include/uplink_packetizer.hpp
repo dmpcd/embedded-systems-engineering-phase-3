@@ -12,13 +12,13 @@ public:
 
     void begin(uint32_t interval_ms = 60000);
     void end();
-    void setCloudEndpoint(const char* url);
+         void setCloudEndpoint(const std::string& url);
     void loop();
 
 private:
     Ticker uploadTicker_;
     uint32_t uploadInterval_ = 60000;
-    const char* cloudUrl_ = nullptr;
+         std::string cloudUrl_;
     bool running_ = false;
     DataStorage* storage_ = nullptr;
     HttpClient* http_ = nullptr;
@@ -28,5 +28,5 @@ private:
     void compressData(const Sample* samples, size_t sampleCount, char* outBuf, size_t outBufSize, size_t& outLen);
     void encryptData(const char* inBuf, size_t inLen, char* outBuf, size_t outBufSize, size_t& outLen);
     void computeMAC(const char* inBuf, size_t inLen, char* outBuf, size_t outBufSize, size_t& outLen);
-    void chunkAndUpload(const char* data, size_t len);
+    bool chunkAndUpload(const char* data, size_t len);
 };

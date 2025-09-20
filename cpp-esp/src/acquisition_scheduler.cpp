@@ -10,7 +10,7 @@
 AcquisitionScheduler* AcquisitionScheduler::instance_ = nullptr;
 
 AcquisitionScheduler::AcquisitionScheduler(ProtocolAdapter* adapter, DataStorage* storage, ConfigManager* config)
-    : pollTicker_(pollTaskWrapper, 1000, 0, MILLIS), adapter_(adapter), storage_(storage), config_(config) {
+    : pollTicker_(pollTaskWrapper, (uint32_t)1000 * 1000), adapter_(adapter), storage_(storage), config_(config) {
     instance_ = this;
 }
 AcquisitionScheduler::~AcquisitionScheduler() { end(); }
@@ -43,16 +43,32 @@ void AcquisitionScheduler::pollTask() {
     if (!running_ || regList_.empty()) return;
     for (uint8_t reg : regList_) {
         uint16_t raw_value = 0;
-        // Inefficient: reads one register at a time. A future optimization would be to read contiguous blocks.
-        if (!adapter_ || !adapter_->readRegisters(reg, 1, &raw_value)) {
-            // If any register read fails, abort the entire poll task for this cycle.
-            Logger::warn("Acquisition: Failed to read register %d. Aborting poll cycle.", reg);
-            return;
+        // Try per-register retries before giving up on this register only
+        ModbusConfig mb = config_->getModbusConfig();
+        int tries = mb.max_retries ? mb.max_retries : 3;
+        int attempt = 0;
+        bool ok = false;
+        while (attempt < tries && !ok) {
+            if (adapter_ && adapter_->readRegisters(reg, 1, &raw_value)) {
+                ok = true;
+                break;
+            }
+            attempt++;
+            if (mb.retry_delay_ms) delay(mb.retry_delay_ms);
         }
-        
+        if (!ok) {
+            Logger::warn("Acquisition: Failed to read register %d after %d attempts. Skipping.", reg, tries);
+            continue; // store other registers even if this one failed
+        }
+
         uint32_t ts = millis();
         RegisterConfig reg_config = config_->getRegisterConfig(reg);
-        float final_value = (float)raw_value / reg_config.gain;
+        float gain = reg_config.gain;
+        if (gain <= 0.0f) {
+            Logger::warn("Acquisition: register %d has invalid gain %f, using 1.0", reg, gain);
+            gain = 1.0f;
+        }
+        float final_value = (float)raw_value / gain;
         storage_->appendSample(ts, reg, final_value);
     }
 }

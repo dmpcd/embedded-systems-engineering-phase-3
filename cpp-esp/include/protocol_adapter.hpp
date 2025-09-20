@@ -10,10 +10,10 @@ public:
     ~ProtocolAdapter() = default;
 
     // Read holding registers from inverter
-    bool readRegisters(uint8_t start_address, uint8_t num_registers, uint16_t *values);
+    bool readRegisters(uint16_t start_address, uint16_t num_registers, uint16_t *values);
 
     // Write single register to inverter
-    bool writeRegister(uint8_t register_address, uint16_t value);
+    bool writeRegister(uint16_t register_address, uint16_t value);
 
     // Test communication with inverter
     bool testCommunication();

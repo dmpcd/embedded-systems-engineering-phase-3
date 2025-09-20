@@ -14,10 +14,12 @@ struct HttpResponse {
 
 class HttpClient {
 public:
-    HttpClient(const char* base_url, uint32_t timeout_ms = 5000);
+    HttpClient(const std::string& base_url, uint32_t timeout_ms = 5000);
     ~HttpClient();
 
+    // content_type: optional; if provided the client will add a Content-Type header
     HttpResponse post(const char* endpoint, const char* data, size_t len,
+                     const char* content_type = nullptr,
                      const char* header_keys[] = nullptr, const char* header_values[] = nullptr, int header_count = 0);
     HttpResponse get(const char* endpoint,
                     const char* header_keys[] = nullptr, const char* header_values[] = nullptr, int header_count = 0);
@@ -25,7 +27,7 @@ public:
     void setDefaultHeaders(const char* keys[], const char* values[], int count);
 
 private:
-    const char* base_url_;
+    std::string base_url_;
     uint32_t timeout_ms_;
     std::string default_header_keys[10];
     std::string default_header_values[10];

@@ -7,6 +7,7 @@
 #include "../include/remote_config_handler.hpp"
 #include "../include/http_client.hpp"
 #include "../include/logger.hpp"
+#include "../include/wifi_connector.hpp"
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
 #include <cstddef>
@@ -23,6 +24,7 @@ EcoWattDevice::~EcoWattDevice() {
     delete remote_config_handler_;
     delete http_client_;
     delete config_;
+    delete wifi_;
 }
 
 bool EcoWattDevice::isOnline() const {
@@ -104,7 +106,33 @@ void EcoWattDevice::setup() {
 
     ApiConfig api_conf = config_->getApiConfig();
     if (!http_client_) {
-        http_client_ = new HttpClient(api_conf.base_url.c_str());
+        ModbusConfig mbc = config_->getModbusConfig();
+        http_client_ = new HttpClient(api_conf.base_url, mbc.timeout_ms);
+    }
+
+    // WiFi: use wifi config if present in config.json, otherwise rely on /config/.env overrides
+    std::string ssid;
+    std::string pwd;
+    DynamicJsonDocument cfgDoc(512);
+    // Attempt to read wifi from config manager by re-parsing file (quick and simple)
+    // ConfigManager already reads /config/.env overrides, so we only need to read static config file.
+    // For simplicity we ask ConfigManager for API base and use .env for credentials if needed.
+    // If user provided wifi creds in JSON, read them directly from LittleFS file here.
+    File f = LittleFS.open("/config/config.json", "r");
+    if (f) {
+        DeserializationError err = deserializeJson(cfgDoc, f);
+        if (!err) {
+            if (cfgDoc.containsKey("wifi")) {
+                ssid = cfgDoc["wifi"]["ssid"].as<std::string>();
+                pwd = cfgDoc["wifi"]["password"].as<std::string>();
+            }
+        }
+        f.close();
+    }
+
+    if (!wifi_) wifi_ = new WiFiConnector();
+    if (!ssid.empty()) {
+        wifi_->begin(ssid, pwd);
     }
     
     // Set the mandatory API key for all requests
@@ -116,11 +144,17 @@ void EcoWattDevice::setup() {
         adapter_ = new ProtocolAdapter(config_, http_client_);
     }
 
-    if (!uplink_packetizer_) {
-        uplink_packetizer_ = new UplinkPacketizer(storage_, http_client_);
-        uplink_packetizer_->setCloudEndpoint(api_conf.write_endpoint.c_str());
-        uplink_packetizer_->begin(15 * 60 * 1000); // Upload every 15 minutes
-    }
+
+        if (!uplink_packetizer_) {
+            uplink_packetizer_ = new UplinkPacketizer(storage_, http_client_);
+            // prefer explicit upload endpoint; fall back to write endpoint for backwards compatibility
+            if (!api_conf.upload_endpoint.empty()) {
+                uplink_packetizer_->setCloudEndpoint(api_conf.upload_endpoint);
+            } else {
+                uplink_packetizer_->setCloudEndpoint(api_conf.write_endpoint);
+            }
+            uplink_packetizer_->begin(15 * 60 * 1000); // Upload every 15 minutes
+        }
 
     if (!scheduler_) {
         scheduler_ = new AcquisitionScheduler(adapter_, storage_, config_);
@@ -135,6 +169,16 @@ void EcoWattDevice::setup() {
         remote_config_handler_->onCommand([this](const char* cmdJson) { this->executeCommand(cmdJson); });
         remote_config_handler_->begin(60000); // Check for new config every 60 seconds
     }
+
+    // Perform a one-time write operation as part of Milestone 2 requirements.
+    // Write a safe default to a writable register if configured.
+    // If register 8 is present and writable, write zero (as a demo)
+    RegisterConfig rc = config_->getRegisterConfig(8);
+    if (rc.access.find("Write") != std::string::npos) {
+        uint16_t raw_value = (uint16_t)(0 * rc.gain);
+        bool ok = adapter_->writeRegister(8, raw_value);
+        Logger::info("Demo write to reg 8 result: %d", ok);
+    }
 }
 
 void EcoWattDevice::loop() {
@@ -143,5 +187,6 @@ void EcoWattDevice::loop() {
     if (scheduler_) scheduler_->loop();
     if (uplink_packetizer_) uplink_packetizer_->loop();
     if (remote_config_handler_) remote_config_handler_->loop();
+    if (wifi_) wifi_->loop();
     // Other device logic...
 }

@@ -2,7 +2,7 @@
 #include <ESP8266HTTPClient.h>
 #include "../include/http_client.hpp"
 
-HttpClient::HttpClient(const char* base_url, uint32_t timeout_ms)
+HttpClient::HttpClient(const std::string& base_url, uint32_t timeout_ms)
     : base_url_(base_url), timeout_ms_(timeout_ms) {}
 
 HttpClient::~HttpClient() {}
@@ -16,14 +16,22 @@ void HttpClient::setDefaultHeaders(const char* keys[], const char* values[], int
 }
 
 HttpResponse HttpClient::post(const char* endpoint, const char* data, size_t len,
+                              const char* content_type,
                               const char* header_keys[], const char* header_values[], int header_count) {
     HttpResponse response;
     HTTPClient http;
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", base_url_, endpoint);
+    snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
     WiFiClient client;
     http.begin(client, url);
-    http.addHeader("Content-Type", "application/json");
+    // Set timeout (seconds) based on configured milliseconds
+    uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
+    http.setTimeout((int)to_sec);
+    if (content_type && strlen(content_type) > 0) {
+        http.addHeader("Content-Type", content_type);
+    } else {
+        http.addHeader("Content-Type", "application/json");
+    }
     // Add default headers
     for (int i = 0; i < default_header_count; ++i) {
         http.addHeader(default_header_keys[i].c_str(), default_header_values[i].c_str());
@@ -50,9 +58,11 @@ HttpResponse HttpClient::get(const char* endpoint,
     HttpResponse response;
     HTTPClient http;
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", base_url_, endpoint);
+    snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
     WiFiClient client;
     http.begin(client, url);
+    uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
+    http.setTimeout((int)to_sec);
     // Add default headers
     for (int i = 0; i < default_header_count; ++i) {
         http.addHeader(default_header_keys[i].c_str(), default_header_values[i].c_str());

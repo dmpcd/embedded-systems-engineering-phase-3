@@ -32,6 +32,14 @@ void ConfigManager::loadConfig(const char* config_file) {
     api_config_.read_endpoint = doc["api"]["endpoints"]["read"].as<std::string>();
     api_config_.write_endpoint = doc["api"]["endpoints"]["write"].as<std::string>();
     api_config_.api_key = doc["api"]["api_key"].as<std::string>();
+    // optional upload endpoint
+    if (doc["api"]["endpoints"].containsKey("upload")) {
+        api_config_.upload_endpoint = doc["api"]["endpoints"]["upload"].as<std::string>();
+    }
+    // config endpoint
+    if (doc["api"]["endpoints"].containsKey("config")) {
+        api_config_.config_endpoint = doc["api"]["endpoints"]["config"].as<std::string>();
+    }
     // Registers
     JsonArray regs = doc["registers"].as<JsonArray>();
     register_configs_.clear();

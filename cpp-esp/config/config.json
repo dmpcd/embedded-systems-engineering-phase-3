@@ -18,10 +18,16 @@
   "api": {
     "base_url": "http://20.15.114.131:8080",
     "endpoints": {
-      "read": "/api/inverter/read",
-      "write": "/api/inverter/write",
-      "config": "/api/device/config"
+  "read": "/api/inverter/read",
+  "write": "/api/inverter/write",
+  "config": "/api/inverter/config",
+      "upload": "/api/upload"
     },
     "api_key": "YNjhhZWIwNDU1ZDdmMzg3MzNiMTQ5YTFkOjY4YWViMDQ1NWQ3ZjM4NzMzYjE0OWExMw=="
+  }
+
+  ,"wifi": {
+    "ssid": "YOUR_SSID",
+    "password": "YOUR_PASSWORD"
   }
 }

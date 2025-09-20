@@ -36,5 +36,6 @@ private:
     ConfigManager* config_ = nullptr;
     RemoteConfigHandler* remote_config_handler_ = nullptr;
     HttpClient* http_client_ = nullptr;
+    class WiFiConnector* wifi_ = nullptr;
     // Add methods for device control, status, etc.
 };

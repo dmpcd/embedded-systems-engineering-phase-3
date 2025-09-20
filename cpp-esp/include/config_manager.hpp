@@ -23,6 +23,7 @@ struct ApiConfig {
     std::string read_endpoint;
     std::string write_endpoint;
     std::string config_endpoint;
+    std::string upload_endpoint;
     std::string api_key;
 };
 

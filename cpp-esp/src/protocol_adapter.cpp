@@ -28,7 +28,7 @@ static int hexToBytes(const char* hexStr, uint8_t* outBytes, int maxLen) {
 ProtocolAdapter::ProtocolAdapter(ConfigManager* config, HttpClient* http_client)
     : config_(config), http_client_(http_client) {}
 
-bool ProtocolAdapter::readRegisters(uint8_t start_address, uint8_t num_registers, uint16_t *values) {
+bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registers, uint16_t *values) {
     // Create Modbus frame for read
     uint8_t frame[8];
     frame[0] = config_->getModbusConfig().slave_address;
@@ -48,14 +48,16 @@ bool ProtocolAdapter::readRegisters(uint8_t start_address, uint8_t num_registers
     char json_payload[64];
     snprintf(json_payload, sizeof(json_payload), "{\"frame\": \"%s\"}", hex_frame_str);
 
-    int maxRetries = 3;
+    ModbusConfig mb_cfg = config_->getModbusConfig();
+    int maxRetries = mb_cfg.max_retries ? mb_cfg.max_retries : 3;
     int attempt = 0;
     HttpResponse resp;
     bool success = false;
     while (attempt < maxRetries && !success) {
-        resp = http_client_->post(api.read_endpoint.c_str(), json_payload, strlen(json_payload));
+        resp = http_client_->post(api.read_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
         success = resp.isSuccess();
         attempt++;
+        if (!success && mb_cfg.retry_delay_ms) delay(mb_cfg.retry_delay_ms);
     }
     if (!success) {
         Logger::warn("ProtocolAdapter: HTTP request failed for readRegisters after %d retries.", maxRetries);
@@ -64,9 +66,12 @@ bool ProtocolAdapter::readRegisters(uint8_t start_address, uint8_t num_registers
 
     // Parse the JSON response: {"frame": "1103040904002A2870"}
     DynamicJsonDocument doc(256);
-    deserializeJson(doc, resp.body);
+    DeserializationError derr = deserializeJson(doc, resp.body);
+    if (derr) {
+        Logger::warn("ProtocolAdapter: JSON parse error in readRegisters: %s", derr.c_str());
+        return false;
+    }
     const char* response_frame_hex = doc["frame"];
-
     if (!response_frame_hex) {
         Logger::warn("ProtocolAdapter: No 'frame' in JSON response.");
         return false;
@@ -119,7 +124,7 @@ bool ProtocolAdapter::readRegisters(uint8_t start_address, uint8_t num_registers
     return true;
 }
 
-bool ProtocolAdapter::writeRegister(uint8_t register_address, uint16_t value) {
+bool ProtocolAdapter::writeRegister(uint16_t register_address, uint16_t value) {
     // Create Modbus frame for write
     uint8_t frame[8];
     frame[0] = config_->getModbusConfig().slave_address;
@@ -139,14 +144,16 @@ bool ProtocolAdapter::writeRegister(uint8_t register_address, uint16_t value) {
     char json_payload[64];
     snprintf(json_payload, sizeof(json_payload), "{\"frame\": \"%s\"}", hex_frame_str);
 
-    int maxRetries = 3;
+    ModbusConfig mb_cfg = config_->getModbusConfig();
+    int maxRetries = mb_cfg.max_retries ? mb_cfg.max_retries : 3;
     int attempt = 0;
     HttpResponse resp;
     bool success = false;
     while (attempt < maxRetries && !success) {
-        resp = http_client_->post(api.write_endpoint.c_str(), json_payload, strlen(json_payload));
+        resp = http_client_->post(api.write_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
         success = resp.isSuccess();
         attempt++;
+        if (!success && mb_cfg.retry_delay_ms) delay(mb_cfg.retry_delay_ms);
     }
     if (!success) {
         Logger::warn("ProtocolAdapter: HTTP request failed for writeRegister after %d retries.", maxRetries);
@@ -155,9 +162,12 @@ bool ProtocolAdapter::writeRegister(uint8_t register_address, uint16_t value) {
 
     // For a write, the response should be an echo of the request.
     DynamicJsonDocument doc(256);
-    deserializeJson(doc, resp.body);
+    DeserializationError derr2 = deserializeJson(doc, resp.body);
+    if (derr2) {
+        Logger::warn("ProtocolAdapter: JSON parse error in writeRegister: %s", derr2.c_str());
+        return false;
+    }
     const char* response_frame_hex = doc["frame"];
-
     if (!response_frame_hex) {
         Logger::warn("ProtocolAdapter: No 'frame' in JSON response for write operation.");
         return false;

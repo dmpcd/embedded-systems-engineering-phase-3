@@ -41,6 +41,7 @@ public:
     bool clearStorage();
     int querySamplesByTime(uint32_t start_ts, uint32_t end_ts, char* outBuf, size_t outBufSize);    
     void loop();
+    size_t getBufferCapacity() const { return sample_buffer_.getMaxSamples(); }
 
 private:
     const char* filename;
