@@ -1,3 +1,4 @@
+#include <Arduino.h>
 
 
 #include "../include/protocol_adapter.hpp"
@@ -9,7 +10,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
-#include <ArduinoJson.h>
 
 // Helper to convert a hex string to a byte array.
 static int hexToBytes(const char* hexStr, uint8_t* outBytes, int maxLen) {
@@ -25,10 +25,41 @@ static int hexToBytes(const char* hexStr, uint8_t* outBytes, int maxLen) {
     return byteCount;
 }
 
-ProtocolAdapter::ProtocolAdapter(ConfigManager* config, HttpClient* http_client)
+// Simple JSON string field extractor for payloads like {"frame":"..."}
+// Returns true if found and copies the value (without surrounding quotes) into outBuf.
+static bool extractJsonStringField(const char* json, const char* key, char* outBuf, size_t outBufSize) {
+    if (!json || !key || !outBuf) return false;
+    // Build pattern: "key"
+    char pat[128];
+    size_t klen = strlen(key);
+    if (klen + 3 >= sizeof(pat)) return false;
+    pat[0] = '"';
+    memcpy(pat + 1, key, klen);
+    pat[1 + klen] = '"';
+    pat[2 + klen] = '\0';
+    const char* found = strstr(json, pat);
+    if (!found) return false;
+    // find colon after the key
+    const char* colon = strchr(found + strlen(pat), ':');
+    if (!colon) return false;
+    // find first quote after colon
+    const char* q1 = strchr(colon, '"');
+    if (!q1) return false;
+    const char* q2 = strchr(q1 + 1, '"');
+    if (!q2) return false;
+    size_t len = q2 - (q1 + 1);
+    if (len + 1 > outBufSize) return false;
+    memcpy(outBuf, q1 + 1, len);
+    outBuf[len] = '\0';
+    return true;
+}
+
+ProtocolAdapter::ProtocolAdapter(ConfigManager* config, EcoHttpClient* http_client)
     : config_(config), http_client_(http_client) {}
 
 bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registers, uint16_t *values) {
+    Logger::debug("Reading %d registers starting from address %d", num_registers, start_address);
+    
     // Create Modbus frame for read
     uint8_t frame[8];
     frame[0] = config_->getModbusConfig().slave_address;
@@ -51,10 +82,10 @@ bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registe
     ModbusConfig mb_cfg = config_->getModbusConfig();
     int maxRetries = mb_cfg.max_retries ? mb_cfg.max_retries : 3;
     int attempt = 0;
-    HttpResponse resp;
+    EcoHttpResponse resp;
     bool success = false;
     while (attempt < maxRetries && !success) {
-        resp = http_client_->post(api.read_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
+    resp = http_client_->post(api.read_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
         success = resp.isSuccess();
         attempt++;
         if (!success && mb_cfg.retry_delay_ms) delay(mb_cfg.retry_delay_ms);
@@ -65,14 +96,8 @@ bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registe
     }
 
     // Parse the JSON response: {"frame": "1103040904002A2870"}
-    DynamicJsonDocument doc(256);
-    DeserializationError derr = deserializeJson(doc, resp.body);
-    if (derr) {
-        Logger::warn("ProtocolAdapter: JSON parse error in readRegisters: %s", derr.c_str());
-        return false;
-    }
-    const char* response_frame_hex = doc["frame"];
-    if (!response_frame_hex) {
+    char response_frame_hex[512];
+    if (!extractJsonStringField(resp.body.c_str(), "frame", response_frame_hex, sizeof(response_frame_hex))) {
         Logger::warn("ProtocolAdapter: No 'frame' in JSON response.");
         return false;
     }
@@ -87,7 +112,8 @@ bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registe
     }
 
     // 1. Validate CRC
-    uint16_t received_crc = (response_bytes[response_len - 1] << 8) | response_bytes[response_len - 2];
+    // CRC in Modbus frames is little-endian: low byte first, high byte second
+    uint16_t received_crc = (uint16_t)response_bytes[response_len - 2] | ((uint16_t)response_bytes[response_len - 1] << 8);
     uint16_t calculated_crc = modbus_crc16(response_bytes, response_len - 2);
     if (received_crc != calculated_crc) {
         Logger::warn("ProtocolAdapter: CRC mismatch. Got 0x%04X, expected 0x%04X.", received_crc, calculated_crc);
@@ -121,10 +147,14 @@ bool ProtocolAdapter::readRegisters(uint16_t start_address, uint16_t num_registe
         int offset = 3 + (i * 2); // Data starts at byte 3
         values[i] = (response_bytes[offset] << 8) | response_bytes[offset + 1];
     }
+    
+    Logger::debug("Successfully read %d registers", num_registers);
     return true;
 }
 
 bool ProtocolAdapter::writeRegister(uint16_t register_address, uint16_t value) {
+    Logger::debug("Writing value %d to register %d", value, register_address);
+    
     // Create Modbus frame for write
     uint8_t frame[8];
     frame[0] = config_->getModbusConfig().slave_address;
@@ -147,10 +177,10 @@ bool ProtocolAdapter::writeRegister(uint16_t register_address, uint16_t value) {
     ModbusConfig mb_cfg = config_->getModbusConfig();
     int maxRetries = mb_cfg.max_retries ? mb_cfg.max_retries : 3;
     int attempt = 0;
-    HttpResponse resp;
+    EcoHttpResponse resp;
     bool success = false;
     while (attempt < maxRetries && !success) {
-        resp = http_client_->post(api.write_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
+    resp = http_client_->post(api.write_endpoint.c_str(), json_payload, strlen(json_payload), nullptr);
         success = resp.isSuccess();
         attempt++;
         if (!success && mb_cfg.retry_delay_ms) delay(mb_cfg.retry_delay_ms);
@@ -161,33 +191,61 @@ bool ProtocolAdapter::writeRegister(uint16_t register_address, uint16_t value) {
     }
 
     // For a write, the response should be an echo of the request.
-    DynamicJsonDocument doc(256);
-    DeserializationError derr2 = deserializeJson(doc, resp.body);
-    if (derr2) {
-        Logger::warn("ProtocolAdapter: JSON parse error in writeRegister: %s", derr2.c_str());
-        return false;
-    }
-    const char* response_frame_hex = doc["frame"];
-    if (!response_frame_hex) {
+    char response_frame_hex[512];
+    if (!extractJsonStringField(resp.body.c_str(), "frame", response_frame_hex, sizeof(response_frame_hex))) {
         Logger::warn("ProtocolAdapter: No 'frame' in JSON response for write operation.");
         return false;
     }
 
-    // A successful write is an echo. However, we should also check for an exception frame.
-    if (strcmp(hex_frame_str, response_frame_hex) == 0) {
-        return true; // Success
+    // Convert response hex to bytes and validate similarly to readRegisters
+    uint8_t response_bytes[256];
+    int response_len = hexToBytes(response_frame_hex, response_bytes, sizeof(response_bytes));
+    if (response_len < 5) {
+        Logger::warn("ProtocolAdapter: Response frame too short (%d bytes) on write.", response_len);
+        return false;
     }
-
-    // Check if the response is a Modbus exception frame
-    if (strlen(response_frame_hex) >= 4 && response_frame_hex[2] == '8' && response_frame_hex[3] == '6') { // Func code 0x06 becomes 0x86
+    uint16_t received_crc = (uint16_t)response_bytes[response_len - 2] | ((uint16_t)response_bytes[response_len - 1] << 8);
+    uint16_t calculated_crc = modbus_crc16(response_bytes, response_len - 2);
+    if (received_crc != calculated_crc) {
+        Logger::warn("ProtocolAdapter: CRC mismatch on write. Got 0x%04X, expected 0x%04X.", received_crc, calculated_crc);
+        return false;
+    }
+    // Validate slave address and function
+    if (response_bytes[0] != config_->getModbusConfig().slave_address) {
+        Logger::warn("ProtocolAdapter: Slave address mismatch on write. Got %d, expected %d.", response_bytes[0], config_->getModbusConfig().slave_address);
+        return false;
+    }
+    if (response_bytes[1] == (0x06 | 0x80)) {
         Logger::warn("ProtocolAdapter: Inverter returned exception on write operation.");
+        return false;
     }
-
+    // Success if response echoes request (same length and same bytes)
+    if (response_len == 8) {
+        bool match = true;
+        for (int i = 0; i < 8; ++i) {
+            uint8_t sent_byte = (uint8_t)strtol(hex_frame_str + i*2, nullptr, 16);
+            if (sent_byte != response_bytes[i]) { match = false; break; }
+        }
+        if (match) {
+            Logger::debug("Successfully wrote value %d to register %d", value, register_address);
+            return true;
+        }
+    }
     return false;
 }
 
 bool ProtocolAdapter::testCommunication() {
+    Logger::info("Testing communication with inverter SIM...");
+    
     // Simple test: try to read one register
     uint16_t value = 0;
-    return readRegisters(0x00, 1, &value);
+    bool success = readRegisters(0x00, 1, &value);
+    
+    if (success) {
+        Logger::info("Communication test successful - read register 0: %d", value);
+    } else {
+        Logger::error("Communication test failed");
+    }
+    
+    return success;
 }

@@ -1,14 +1,14 @@
 
 #pragma once
+#include "acquisition_scheduler.hpp"
+#include "protocol_adapter.hpp"
+#include "config_manager.hpp"
+#include "data_storage.hpp"
+#include "uplink_packetizer.hpp"
+#include "remote_config_handler.hpp"
+#include "http_client.hpp"
+#include "wifi_connector.hpp"
 #include <stdint.h>
-#include <cstddef>
-class AcquisitionScheduler;
-class ProtocolAdapter;
-class ConfigManager;
-class DataStorage;
-class UplinkPacketizer;
-class RemoteConfigHandler;
-class HttpClient;
 
 class EcoWattDevice {
 public:
@@ -35,7 +35,7 @@ private:
     UplinkPacketizer* uplink_packetizer_ = nullptr;
     ConfigManager* config_ = nullptr;
     RemoteConfigHandler* remote_config_handler_ = nullptr;
-    HttpClient* http_client_ = nullptr;
-    class WiFiConnector* wifi_ = nullptr;
+    EcoHttpClient* http_client_ = nullptr;
+    WiFiConnector* wifi_ = nullptr;
     // Add methods for device control, status, etc.
 };

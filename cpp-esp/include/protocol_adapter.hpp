@@ -1,12 +1,12 @@
 #pragma once
-#include "modbus_frame.hpp"
 #include "config_manager.hpp"
 #include "http_client.hpp"
+#include "modbus_frame.hpp"
 #include <stdint.h>
 
 class ProtocolAdapter {
 public:
-    ProtocolAdapter(ConfigManager* config, HttpClient* http_client);
+    ProtocolAdapter(ConfigManager* config, EcoHttpClient* http_client);
     ~ProtocolAdapter() = default;
 
     // Read holding registers from inverter
@@ -20,5 +20,5 @@ public:
 
 private:
     ConfigManager* config_;
-    HttpClient* http_client_;
+    EcoHttpClient* http_client_;
 };

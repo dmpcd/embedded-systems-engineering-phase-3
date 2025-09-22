@@ -1,12 +1,14 @@
-#include "../include/remote_config_handler.hpp"
 #include <Arduino.h>
-#include <ArduinoJson.h>
+#include <vector>
+#include <string>
+#include "../include/ticker_fallback.hpp"
+#include "../include/remote_config_handler.hpp"
 #include "../include/logger.hpp"
 
 RemoteConfigHandler* RemoteConfigHandler::instance_ = nullptr;
 
-RemoteConfigHandler::RemoteConfigHandler(ConfigManager* config, HttpClient* http)
-    : pollTicker_(pollTaskWrapper, 60000, 0, MILLIS), config_(config), http_(http) {
+RemoteConfigHandler::RemoteConfigHandler(ConfigManager* config, EcoHttpClient* http)
+    : pollTicker_(pollTaskWrapper, 60000), config_(config), http_(http) {
     instance_ = this;
 }
 RemoteConfigHandler::~RemoteConfigHandler() { end(); }
@@ -44,28 +46,16 @@ void RemoteConfigHandler::onCommand(std::function<void(const char*)> callback) {
 void RemoteConfigHandler::updateConfigFromCloud() {
     if (!http_ || !config_) return;
     
-    HttpResponse resp = http_->get(config_->getApiConfig().config_endpoint.c_str());
+    EcoHttpResponse resp = http_->get(config_->getApiConfig().config_endpoint.c_str());
     if (resp.isSuccess()) {
-        DynamicJsonDocument doc(2048);
-        DeserializationError error = deserializeJson(doc, resp.body);
-        if (error) {
-            return;
-        }
-
-        // Try to update the configuration
-        if (config_->updateFromJsonObject(doc.as<JsonObjectConst>())) {
-            if (onUpdateCallback_) onUpdateCallback_();
-        }
-
-        // Check for and execute any commands
-        JsonArrayConst commands = doc["commands"];
-        if (commands && onCommandCallback_) {
-            for (JsonVariantConst cmd : commands) {
-                String cmd_str;
-                serializeJson(cmd, cmd_str);
-                onCommandCallback_(cmd_str.c_str());
+        // Config is now hardcoded; skip updateFromJsonObject
+        if (onUpdateCallback_) onUpdateCallback_();
+            std::vector<std::string> commands;
+            // TODO: Populate commands from cloud response (if needed)
+            // For now, just demonstrate callback usage
+            for (const auto& cmd_str : commands) {
+                if (onCommandCallback_) onCommandCallback_(cmd_str.c_str());
             }
-        }
     }
 }
 

@@ -1,8 +1,10 @@
+#include "ticker_fallback.hpp"
 #include <Arduino.h>
+#include <FS.h>
 #include <LittleFS.h>
-#include <Ticker.h>
 #include "../include/data_storage.hpp"
 #include <string.h>
+#include <cstdio>
 
 SampleBuffer::SampleBuffer(size_t max_samples) : max_samples_(max_samples), head_(0), tail_(0), full_(false) {
     buffer_ = new Sample[max_samples_];
@@ -24,14 +26,13 @@ bool SampleBuffer::append(const Sample& s) {
 
 int SampleBuffer::queryByTime(uint32_t start_ts, uint32_t end_ts, Sample* outBuf, size_t outBufSize) {
     lock();
+    size_t entries = size();
     size_t count = 0;
-    size_t idx = tail_;
-    while (idx != head_ || (full_ && idx == head_)) {
-        if (buffer_[idx].timestamp >= start_ts && buffer_[idx].timestamp <= end_ts) {
-            if (count < outBufSize) outBuf[count++] = buffer_[idx];
+    for (size_t i = 0; i < entries; ++i) {
+        const Sample& s = buffer_[(tail_ + i) % max_samples_];
+        if (s.timestamp >= start_ts && s.timestamp <= end_ts) {
+            if (count < outBufSize) outBuf[count++] = s;
         }
-        idx = (idx + 1) % max_samples_;
-        if (!full_ && idx == head_) break;
     }
     unlock();
     return (int)count;
@@ -52,9 +53,13 @@ void SampleBuffer::unlock() { interrupts(); }
 
 DataStorage* DataStorage::instance_ = nullptr;
 
-DataStorage::DataStorage(const char* fname) : filename(fname), sample_buffer_(512), flushTicker_(flushTaskWrapper, 60000, 0, MILLIS) {
-    LittleFS.begin();
+DataStorage::DataStorage(const char* fname) : filename(fname), sample_buffer_(512), flushTicker_(flushTaskWrapper, 60000) {
+    // Ensure instance is set before any callbacks
     instance_ = this;
+    // LittleFS should already be mounted in setup(); attempt mount but allow formatting
+    LittleFS.begin(true);
+    // Start periodic flushes
+    flushTicker_.start();
     // Restore buffer from file
     File file = LittleFS.open(filename, "r");
     if (file) {
@@ -75,7 +80,7 @@ DataStorage::DataStorage(const char* fname) : filename(fname), sample_buffer_(51
     }
 }
 
-DataStorage::~DataStorage() {}
+// DataStorage destructor is implemented at end of file
 
 bool DataStorage::clearStorage() {
     return LittleFS.remove(filename);
@@ -120,18 +125,19 @@ bool DataStorage::appendSample(uint32_t timestamp, uint8_t reg_addr, float value
 
 int DataStorage::readLastSamples(int n, Sample* outBuf, size_t outBufSize) {
     sample_buffer_.lock();
-    int total = sample_buffer_.size();
+    int total = (int)sample_buffer_.size();
     int count = (total < n) ? total : n;
-    if ((size_t)count > outBufSize) count = outBufSize;
+    if ((size_t)count > outBufSize) count = (int)outBufSize;
 
     const Sample* buf = sample_buffer_.getBuffer();
     size_t head = sample_buffer_.getHead();
     size_t max_samples = sample_buffer_.getMaxSamples();
 
+    // Read 'count' most recent entries in chronological order
     for (int i = 0; i < count; ++i) {
-        // Read backwards from the head
-        size_t idx = (head - 1 - i + max_samples) % max_samples;
-        outBuf[count - 1 - i] = buf[idx]; // Store in correct order
+        // index of the (count - i)-th most recent element
+        size_t idx = (head + max_samples - (size_t)(count - i)) % max_samples;
+        outBuf[i] = buf[idx];
     }
     sample_buffer_.unlock();
     return count;
@@ -144,11 +150,12 @@ void DataStorage::flushBufferToFile() {
     const Sample* buf = sample_buffer_.getBuffer();
     size_t tail = sample_buffer_.getTail();
     size_t max_samples = sample_buffer_.getMaxSamples();
-    for (size_t i = 0; i < sample_buffer_.size(); ++i) {
+    size_t entries = sample_buffer_.size();
+    for (size_t i = 0; i < entries; ++i) {
         const Sample& s = buf[(tail + i) % max_samples];
-        char buf[64];
-        snprintf(buf, sizeof(buf), "%lu,%u,%.3f\n", (unsigned long)s.timestamp, s.reg_addr, s.value);
-        file.print(buf);
+        char linebuf[64];
+        snprintf(linebuf, sizeof(linebuf), "%lu,%u,%.3f\n", (unsigned long)s.timestamp, s.reg_addr, s.value);
+        file.print(linebuf);
     }
     file.close();
 }
@@ -157,4 +164,11 @@ void DataStorage::flushTaskWrapper() {
     if (instance_) {
         instance_->flushTask();
     }
+}
+
+DataStorage::~DataStorage() {
+    // Stop periodic flushing and attempt a final flush
+    flushTicker_.stop();
+    flushBufferToFile();
+    instance_ = nullptr;
 }

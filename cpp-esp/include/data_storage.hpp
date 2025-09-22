@@ -1,11 +1,7 @@
 #pragma once
+#include "ticker_fallback.hpp"
+#include "types.hpp"
 #include <cstdint>
-
-struct Sample {
-    uint32_t timestamp;
-    uint8_t reg_addr;
-    float value;
-};
 
 class SampleBuffer {
 public:

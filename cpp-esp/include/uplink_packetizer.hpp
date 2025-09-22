@@ -1,13 +1,15 @@
 
 #pragma once
-
-#include <Ticker.h>
 #include "data_storage.hpp"
 #include "http_client.hpp"
 
+class EcoHttpClient;
+
+#include "ticker_fallback.hpp"
+
 class UplinkPacketizer {
 public:
-    UplinkPacketizer(DataStorage* storage, HttpClient* http);
+    UplinkPacketizer(DataStorage* storage, EcoHttpClient* http);
     ~UplinkPacketizer();
 
     void begin(uint32_t interval_ms = 60000);
@@ -21,7 +23,7 @@ private:
          std::string cloudUrl_;
     bool running_ = false;
     DataStorage* storage_ = nullptr;
-    HttpClient* http_ = nullptr;
+        EcoHttpClient* http_ = nullptr;
     void uploadTask();
     static void uploadTaskWrapper();
     static UplinkPacketizer* instance_;

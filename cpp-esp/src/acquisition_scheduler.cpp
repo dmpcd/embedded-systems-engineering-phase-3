@@ -1,6 +1,5 @@
-
 #include <Arduino.h>
-#include <Ticker.h>
+#include "ticker_fallback.hpp"
 #include "../include/acquisition_scheduler.hpp"
 #include "../include/protocol_adapter.hpp"
 #include "../include/data_storage.hpp"
@@ -10,7 +9,7 @@
 AcquisitionScheduler* AcquisitionScheduler::instance_ = nullptr;
 
 AcquisitionScheduler::AcquisitionScheduler(ProtocolAdapter* adapter, DataStorage* storage, ConfigManager* config)
-    : pollTicker_(pollTaskWrapper, (uint32_t)1000 * 1000), adapter_(adapter), storage_(storage), config_(config) {
+    : pollTicker_(pollTaskWrapper, 1000), printTicker_(printTaskWrapper, 15000), adapter_(adapter), storage_(storage), config_(config) {
     instance_ = this;
 }
 AcquisitionScheduler::~AcquisitionScheduler() { end(); }
@@ -18,12 +17,19 @@ AcquisitionScheduler::~AcquisitionScheduler() { end(); }
 void AcquisitionScheduler::begin(uint32_t interval_ms) {
     pollInterval_ = interval_ms;
     pollTicker_.interval(pollInterval_);
-    running_ = true;
-    pollTicker_.start();
+    printTicker_.interval(printInterval_);
+    if (pollInterval_ > 0) {
+        running_ = true;
+        pollTicker_.start();
+        printTicker_.start();
+    } else {
+        running_ = false;
+    }
 }
 
 void AcquisitionScheduler::end() {
     pollTicker_.stop();
+    printTicker_.stop();
     running_ = false;
 }
 
@@ -37,6 +43,7 @@ void AcquisitionScheduler::updateConfig(const uint8_t* reg_list, size_t reg_coun
 
 void AcquisitionScheduler::loop() {
     pollTicker_.update();
+    printTicker_.update();
 }
 
 void AcquisitionScheduler::pollTask() {
@@ -70,6 +77,18 @@ void AcquisitionScheduler::pollTask() {
         }
         float final_value = (float)raw_value / gain;
         storage_->appendSample(ts, reg, final_value);
+        
+        // Store in recent samples for printing
+        recentSamples_.push_back({ts, reg, final_value});
+        if (recentSamples_.size() > 100) { // Keep last 100 samples
+            recentSamples_.erase(recentSamples_.begin());
+        }
+    }
+}
+
+void AcquisitionScheduler::printTaskWrapper() {
+    if (instance_) {
+        instance_->printTask();
     }
 }
 
@@ -77,6 +96,33 @@ void AcquisitionScheduler::pollTaskWrapper() {
     if (instance_) {
         instance_->pollTask();
     }
+}
+
+void AcquisitionScheduler::printTask() {
+    if (recentSamples_.empty()) return;
+    
+    Logger::info("=== Buffer Output (%d samples) ===", recentSamples_.size());
+    
+    for (const auto& sample : recentSamples_) {
+        // Format timestamp
+        unsigned long ms = sample.timestamp;
+        unsigned long seconds = ms / 1000;
+        unsigned long minutes = seconds / 60;
+        unsigned long hours = minutes / 60;
+        char time_buf[32];
+        snprintf(time_buf, sizeof(time_buf), "%02lu:%02lu:%02lu.%03lu",
+                 hours % 24, minutes % 60, seconds % 60, ms % 1000);
+        
+        RegisterConfig reg_config = config_->getRegisterConfig(sample.reg_addr);
+        Logger::info("%s | %s (0x%02X): %.2f %s (raw: %d)", 
+                    time_buf, reg_config.name.c_str(), sample.reg_addr, 
+                    sample.value, reg_config.unit.c_str(), (int)(sample.value * reg_config.gain));
+    }
+    
+    Logger::info("=== End Buffer Output ===");
+    
+    // Clear recent samples after printing
+    recentSamples_.clear();
 }
 
 void AcquisitionScheduler::getStatistics(char* outBuf, size_t outBufSize) const {

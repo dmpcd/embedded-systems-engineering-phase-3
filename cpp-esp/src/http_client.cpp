@@ -1,13 +1,15 @@
-
-#include <ESP8266HTTPClient.h>
+#include <Arduino.h>
+#if defined(ESP32) || defined(ESP8266)
+#include <HTTPClient.h>
+#endif
 #include "../include/http_client.hpp"
 
-HttpClient::HttpClient(const std::string& base_url, uint32_t timeout_ms)
+EcoHttpClient::EcoHttpClient(const std::string& base_url, uint32_t timeout_ms)
     : base_url_(base_url), timeout_ms_(timeout_ms) {}
 
-HttpClient::~HttpClient() {}
+EcoHttpClient::~EcoHttpClient() {}
 
-void HttpClient::setDefaultHeaders(const char* keys[], const char* values[], int count) {
+void EcoHttpClient::setDefaultHeaders(const char* keys[], const char* values[], int count) {
     default_header_count = (count > 10) ? 10 : count;
     for (int i = 0; i < default_header_count; ++i) {
         default_header_keys[i] = keys[i];
@@ -15,18 +17,26 @@ void HttpClient::setDefaultHeaders(const char* keys[], const char* values[], int
     }
 }
 
-HttpResponse HttpClient::post(const char* endpoint, const char* data, size_t len,
+EcoHttpResponse EcoHttpClient::post(const char* endpoint, const char* data, size_t len,
                               const char* content_type,
                               const char* header_keys[], const char* header_values[], int header_count) {
-    HttpResponse response;
-    HTTPClient http;
+    EcoHttpResponse response;
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
-    WiFiClient client;
-    http.begin(client, url);
-    // Set timeout (seconds) based on configured milliseconds
-    uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
-    http.setTimeout((int)to_sec);
+    // If endpoint starts with "http", treat it as a full URL
+    if (strncmp(endpoint, "http", 4) == 0) {
+        snprintf(url, sizeof(url), "%s", endpoint);
+    } else {
+        snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
+    }
+    HTTPClient http;
+    #if defined(ESP8266)
+        WiFiClient client;
+        http.begin(client, url);
+        uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
+        http.setTimeout((int)to_sec);
+    #elif defined(ESP32)
+        http.begin(url);
+    #endif
     if (content_type && strlen(content_type) > 0) {
         http.addHeader("Content-Type", content_type);
     } else {
@@ -48,21 +58,33 @@ HttpResponse HttpClient::post(const char* endpoint, const char* data, size_t len
     response.header_count = total_headers;
     int httpCode = http.POST((uint8_t*)data, len);
     response.status_code = httpCode;
-    response.body = http.getString().c_str();
+    {
+        String s = http.getString();
+        response.body = std::string(s.c_str());
+    }
     http.end();
     return response;
 }
 
-HttpResponse HttpClient::get(const char* endpoint,
+EcoHttpResponse EcoHttpClient::get(const char* endpoint,
                              const char* header_keys[], const char* header_values[], int header_count) {
-    HttpResponse response;
-    HTTPClient http;
+    EcoHttpResponse response;
     char url[256];
-    snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
-    WiFiClient client;
-    http.begin(client, url);
-    uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
-    http.setTimeout((int)to_sec);
+    // If endpoint starts with "http", treat it as a full URL
+    if (strncmp(endpoint, "http", 4) == 0) {
+        snprintf(url, sizeof(url), "%s", endpoint);
+    } else {
+        snprintf(url, sizeof(url), "%s%s", base_url_.c_str(), endpoint);
+    }
+    HTTPClient http;
+    #if defined(ESP8266)
+        WiFiClient client;
+        http.begin(client, url);
+        uint32_t to_sec = timeout_ms_ ? ((timeout_ms_ + 999) / 1000) : 5;
+        http.setTimeout((int)to_sec);
+    #elif defined(ESP32)
+        http.begin(url);
+    #endif
     // Add default headers
     for (int i = 0; i < default_header_count; ++i) {
         http.addHeader(default_header_keys[i].c_str(), default_header_values[i].c_str());
@@ -79,7 +101,10 @@ HttpResponse HttpClient::get(const char* endpoint,
     response.header_count = total_headers;
     int httpCode = http.GET();
     response.status_code = httpCode;
-    response.body = http.getString().c_str();
+    {
+        String s = http.getString();
+        response.body = std::string(s.c_str());
+    }
     http.end();
     return response;
 }

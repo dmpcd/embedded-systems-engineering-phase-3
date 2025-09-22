@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string>
 
-struct HttpResponse {
+struct EcoHttpResponse {
     int status_code = 0;
     std::string body;
     // Simple key-value pairs for headers
@@ -12,16 +12,15 @@ struct HttpResponse {
     bool isSuccess() const { return status_code >= 200 && status_code < 300; }
 };
 
-class HttpClient {
+class EcoHttpClient {
 public:
-    HttpClient(const std::string& base_url, uint32_t timeout_ms = 5000);
-    ~HttpClient();
+    EcoHttpClient(const std::string& base_url, uint32_t timeout_ms = 5000);
+    ~EcoHttpClient();
 
-    // content_type: optional; if provided the client will add a Content-Type header
-    HttpResponse post(const char* endpoint, const char* data, size_t len,
+    EcoHttpResponse post(const char* endpoint, const char* data, size_t len,
                      const char* content_type = nullptr,
                      const char* header_keys[] = nullptr, const char* header_values[] = nullptr, int header_count = 0);
-    HttpResponse get(const char* endpoint,
+    EcoHttpResponse get(const char* endpoint,
                     const char* header_keys[] = nullptr, const char* header_values[] = nullptr, int header_count = 0);
 
     void setDefaultHeaders(const char* keys[], const char* values[], int count);

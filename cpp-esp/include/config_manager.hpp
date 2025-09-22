@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include <vector>
 #include <string>
-#include <ArduinoJson.h>
 
 struct LoggingConfig {
     std::string log_level;
@@ -19,7 +18,8 @@ struct ModbusConfig {
 };
 
 struct ApiConfig {
-    std::string base_url;
+    std::string inverter_base_url;
+    std::string upload_base_url;
     std::string read_endpoint;
     std::string write_endpoint;
     std::string config_endpoint;
@@ -51,7 +51,7 @@ public:
     RegisterConfig getRegisterConfig(uint8_t addr) const;
     AcquisitionConfig getAcquisitionConfig() const;
     LoggingConfig getLoggingConfig() const;
-    bool updateFromJsonObject(JsonObjectConst doc);
+
 
 private:
     ModbusConfig modbus_config_;

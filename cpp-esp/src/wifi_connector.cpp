@@ -1,5 +1,6 @@
 #include "../include/wifi_connector.hpp"
 #include "../include/logger.hpp"
+
 #if defined(ESP8266)
 #include <ESP8266WiFi.h>
 #elif defined(ESP32)
@@ -7,18 +8,25 @@
 #else
 #warning "WiFiConnector: Unknown platform; WiFi connect will be a no-op"
 #endif
+
 #include <Arduino.h>
 
-WiFiConnector::WiFiConnector() {}
+
+WiFiConnector::WiFiConnector() {
+    // Hardcoded credentials
+    ssid_ = "Sasith";
+    password_ = "ECD499C5";
+}
 WiFiConnector::~WiFiConnector() {}
 
-void WiFiConnector::begin(const std::string& ssid, const std::string& password) {
-    ssid_ = ssid;
-    password_ = password;
+void WiFiConnector::begin() {
     if (ssid_.empty()) return;
     Logger::info("WiFiConnector: Connecting to SSID: %s", ssid_.c_str());
 #if defined(ESP8266) || defined(ESP32)
     WiFi.mode(WIFI_STA);
+#if defined(ESP32)
+    WiFi.setAutoReconnect(true);
+#endif
     WiFi.begin(ssid_.c_str(), password_.c_str());
     lastAttemptMs_ = millis();
 #else

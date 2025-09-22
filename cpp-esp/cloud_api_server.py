@@ -6,10 +6,19 @@ import datetime
 
 app = Flask(__name__)
 
+# Expected API Key for authentication
+EXPECTED_API_KEY = "NjhhZWIwNDU1ZDdmMzg3MzNiMTQ5YTFkOjY4YWViMDQ1NWQ3ZjM4NzMzYjE0OWExMw=="
+
 UPLOADS = []
 # Simple register map for simulator
 SIM_REGISTERS = {}
 SIM_EXCEPTIONS = set()
+
+def check_auth():
+    auth_header = request.headers.get('Authorization')
+    if not auth_header or auth_header != EXPECTED_API_KEY:
+        return False
+    return True
 
 def decompress_delta_payload(data):
     """
@@ -42,6 +51,8 @@ def decompress_delta_payload(data):
 
 @app.route('/api/upload', methods=['POST'])
 def upload():
+    if not check_auth():
+        return jsonify({'error': 'Unauthorized'}), 401
     # Milestone 3: Expecting compressed data, not encrypted.
     compressed_payload = request.data
 
@@ -78,6 +89,8 @@ def compute_crc(data: bytes) -> int:
 
 @app.route('/api/inverter/read', methods=['POST'])
 def inverter_read():
+    if not check_auth():
+        return jsonify({'error': 'Unauthorized'}), 401
     # Expecting JSON: {"frame": "<HEX>"}
     j = request.get_json(silent=True)
     if not j or 'frame' not in j:
@@ -114,13 +127,35 @@ def inverter_read():
         payload.append(slave)
         payload.append(0x03)
         payload.append(byte_count)
-        # Fill registers with 0x000A, 0x0014, ...
+        # Fill registers with realistic inverter values
         for i in range(num_regs):
             addr = start_addr + i
             if addr in SIM_REGISTERS:
                 val = SIM_REGISTERS[addr]
             else:
-                val = (i + 1) * 10
+                # Realistic inverter register values based on API documentation
+                if addr == 0:  # Vac1 /L1 Phase voltage (230V * 10 = 2300)
+                    val = 2300
+                elif addr == 1:  # Iac1 /L1 Phase current (2.5A * 10 = 25)
+                    val = 25
+                elif addr == 2:  # Fac1 /L1 Phase frequency (50Hz * 100 = 5000)
+                    val = 5000
+                elif addr == 3:  # Vpv1 /PV1 input voltage (320V * 10 = 3200)
+                    val = 3200
+                elif addr == 4:  # Vpv2 /PV2 input voltage (315V * 10 = 3150)
+                    val = 3150
+                elif addr == 5:  # Ipv1 /PV1 input current (8.5A * 10 = 85)
+                    val = 85
+                elif addr == 6:  # Ipv2 /PV2 input current (8.2A * 10 = 82)
+                    val = 82
+                elif addr == 7:  # Inverter internal temperature (35°C * 10 = 350)
+                    val = 350
+                elif addr == 8:  # Set the export power percentage (75% * 1 = 75)
+                    val = 75
+                elif addr == 9:  # Pac L /Inverter current output power (1850W * 1 = 1850)
+                    val = 1850
+                else:
+                    val = (i + 1) * 10  # Fallback for any other registers
             payload.append((val >> 8) & 0xFF)
             payload.append(val & 0xFF)
         crc = compute_crc(payload)
@@ -133,6 +168,8 @@ def inverter_read():
 
 @app.route('/api/inverter/write', methods=['POST'])
 def inverter_write():
+    if not check_auth():
+        return jsonify({'error': 'Unauthorized'}), 401
     j = request.get_json(silent=True)
     if not j or 'frame' not in j:
         return jsonify({'error': 'no frame provided'}), 400
@@ -156,6 +193,8 @@ def inverter_write():
 
 @app.route('/api/inverter/config', methods=['POST'])
 def inverter_config():
+    if not check_auth():
+        return jsonify({'error': 'Unauthorized'}), 401
     # Accept JSON: {"registers": {addr: value, ...}, "exceptions": [addr,...] }
     j = request.get_json(silent=True)
     if not j:
@@ -176,4 +215,4 @@ def inverter_config():
     return jsonify({'status': 'ok', 'registers': SIM_REGISTERS, 'exceptions': list(SIM_EXCEPTIONS)})
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000)
+    app.run(host='0.0.0.0', port=8080)

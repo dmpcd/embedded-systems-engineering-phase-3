@@ -1,9 +1,9 @@
 
 #pragma once
 
-#include <LittleFS.h>
+#include <string>
+#include <cstdarg>
 #include "config_manager.hpp"
-
 
 class Logger {
 public:

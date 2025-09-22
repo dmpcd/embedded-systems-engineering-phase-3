@@ -1,17 +1,17 @@
-
-#include <Ticker.h>
-#include "../include/uplink_packetizer.hpp"
-#include <string.h>
+#include "../include/ticker_fallback.hpp"
 #include <Arduino.h>
-#include "../include/logger.hpp"
-#include <cmath>
-#include <LittleFS.h>
 #include <FS.h>
+#include <LittleFS.h>
+#include "../include/uplink_packetizer.hpp"
+#include "../include/logger.hpp"
+#include <string.h>
+#include <cmath>
+#include <stdlib.h>
 
 UplinkPacketizer* UplinkPacketizer::instance_ = nullptr;
 
-UplinkPacketizer::UplinkPacketizer(DataStorage* storage, HttpClient* http)
-    : uploadTicker_(uploadTaskWrapper, (uint32_t)60000 * 1000), storage_(storage), http_(http) {
+UplinkPacketizer::UplinkPacketizer(DataStorage* storage, EcoHttpClient* http)
+    : uploadTicker_(uploadTaskWrapper, 60000), storage_(storage), http_(http) {
     instance_ = this;
 }
 UplinkPacketizer::~UplinkPacketizer() { end(); }
@@ -157,7 +157,7 @@ void UplinkPacketizer::uploadTask() {
         char fname[32];
         snprintf(fname, sizeof(fname), "/outbox_%d", i);
         if (LittleFS.exists(fname)) continue; // occupied
-        File f = LittleFS.open(fname, "w");
+    File f = LittleFS.open(fname, "w");
         if (!f) continue;
         f.write((const uint8_t*)encrypted, encLen);
         f.close();
@@ -244,7 +244,7 @@ bool UplinkPacketizer::chunkAndUpload(const char* data, size_t len) {
         int attempt = 0;
         bool success = false;
         while (attempt < maxRetries && !success) {
-            HttpResponse resp = http_->post(cloudUrl_.c_str(), data + offset, thisChunk, "application/octet-stream");
+            EcoHttpResponse resp = http_->post(cloudUrl_.c_str(), data + offset, thisChunk, "application/octet-stream");
             success = resp.isSuccess();
             attempt++;
             if (!success && attempt < maxRetries && resp.status_code == 0) {
