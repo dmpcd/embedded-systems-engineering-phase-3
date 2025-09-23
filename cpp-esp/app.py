@@ -20,29 +20,34 @@ def check_auth():
         return False
     return True
 
-def decompress_delta_payload(data):
+def decompress_delta_payload(data: bytes):
     """
     Decompresses the binary delta-encoded payload from the device.
-    Format: [timestamp_base (4b)][reg_addr (1b)][value_base (4b)][delta_t (2b), delta_v (2b)]...
+    Format:
+      [timestamp_base (4 bytes, uint32, seconds)]
+      [reg_addr (1 byte)]
+      [value_base (4 bytes, float32 LE)]
+      then repeating:
+      [delta_t (2 bytes, uint16, seconds)][delta_v (4 bytes, int32, value*100)]
     """
     if len(data) < 9:
         return []
 
     # Unpack the base sample
     base_ts, base_reg, base_val = struct.unpack('<IBf', data[:9])
-    samples = [{'timestamp': base_ts, 'reg_addr': base_reg, 'value': base_val}]
+    samples = [{'timestamp': int(base_ts), 'reg_addr': base_reg, 'value': round(float(base_val), 3)}]
 
     prev_ts = base_ts
     prev_val = base_val
-    
-    # Unpack the deltas (uint16 delta_t, int32 delta_v)
+
+    # Each delta block is 6 bytes: 2 (H) + 4 (i)
     offset = 9
     while offset + 6 <= len(data):
-        # '<HI' would read uint32 and uint16 in some orders; we read H (uint16) then i (int32)
         delta_t, delta_v_scaled = struct.unpack('<Hi', data[offset:offset+6])
 
-        new_ts = prev_ts + (delta_t * 1000)
-        new_val = prev_val + (delta_v_scaled / 100.0)
+        # Both base_ts and delta_t are in SECONDS
+        new_ts = int(prev_ts + delta_t)
+        new_val = float(prev_val + (delta_v_scaled / 100.0))
         samples.append({'timestamp': new_ts, 'reg_addr': base_reg, 'value': round(new_val, 3)})
 
         prev_ts, prev_val = new_ts, new_val
@@ -53,27 +58,32 @@ def decompress_delta_payload(data):
 def upload():
     if not check_auth():
         return jsonify({'error': 'Unauthorized'}), 401
-    # Milestone 3: Expecting compressed data, not encrypted.
+
     compressed_payload = request.data
+    device_id = request.headers.get('device-id') or request.headers.get('Device-ID') or 'Unknown-Device'
 
     # Decompress the data to verify lossless recovery
     try:
         reconstructed_samples = decompress_delta_payload(compressed_payload)
-        print("Decompression successful. Reconstructed samples:")
+        print(f"[Upload] device={device_id} bytes={len(compressed_payload)} samples={len(reconstructed_samples)}")
         for sample in reconstructed_samples:
             print(f"  - {sample}")
     except Exception as e:
         print(f"Decompression failed: {e}")
         reconstructed_samples = []
-    
+
     timestamp = datetime.datetime.now().isoformat()
-    UPLOADS.append({'timestamp': timestamp, 'samples': reconstructed_samples})
+    UPLOADS.append({
+        'timestamp': timestamp,
+        'device_id': device_id,
+        'bytes': len(compressed_payload),
+        'samples': reconstructed_samples
+    })
     return jsonify({'status': 'success', 'received': len(compressed_payload)})
 
 @app.route('/api/uploads', methods=['GET'])
 def get_uploads():
     return jsonify(UPLOADS)
-
 
 def compute_crc(data: bytes) -> int:
     crc = 0xFFFF
@@ -86,7 +96,6 @@ def compute_crc(data: bytes) -> int:
                 crc >>= 1
     return crc & 0xFFFF
 
-
 @app.route('/api/inverter/read', methods=['POST'])
 def inverter_read():
     if not check_auth():
@@ -98,7 +107,7 @@ def inverter_read():
     hex_frame = j['frame']
     try:
         data = bytes.fromhex(hex_frame)
-    except Exception as e:
+    except Exception:
         return jsonify({'error': 'invalid hex'}), 400
 
     # Parse request: slave, func, addr_hi, addr_lo, qty_hi, qty_lo, CRClo, CRChi
@@ -127,35 +136,34 @@ def inverter_read():
         payload.append(slave)
         payload.append(0x03)
         payload.append(byte_count)
-        # Fill registers with realistic inverter values
+        # Fill registers with realistic inverter values based on API documentation
         for i in range(num_regs):
             addr = start_addr + i
             if addr in SIM_REGISTERS:
                 val = SIM_REGISTERS[addr]
             else:
-                # Realistic inverter register values based on API documentation
-                if addr == 0:  # Vac1 /L1 Phase voltage (230V * 10 = 2300)
+                if addr == 0:      # Vac1 /L1 Phase voltage (230V * 10 = 2300)
                     val = 2300
-                elif addr == 1:  # Iac1 /L1 Phase current (2.5A * 10 = 25)
+                elif addr == 1:    # Iac1 /L1 Phase current (2.5A * 10 = 25)
                     val = 25
-                elif addr == 2:  # Fac1 /L1 Phase frequency (50Hz * 100 = 5000)
+                elif addr == 2:    # Fac1 /L1 Phase frequency (50Hz * 100 = 5000)
                     val = 5000
-                elif addr == 3:  # Vpv1 /PV1 input voltage (320V * 10 = 3200)
+                elif addr == 3:    # Vpv1 /PV1 input voltage (320V * 10 = 3200)
                     val = 3200
-                elif addr == 4:  # Vpv2 /PV2 input voltage (315V * 10 = 3150)
+                elif addr == 4:    # Vpv2 /PV2 input voltage (315V * 10 = 3150)
                     val = 3150
-                elif addr == 5:  # Ipv1 /PV1 input current (8.5A * 10 = 85)
+                elif addr == 5:    # Ipv1 /PV1 input current (8.5A * 10 = 85)
                     val = 85
-                elif addr == 6:  # Ipv2 /PV2 input current (8.2A * 10 = 82)
+                elif addr == 6:    # Ipv2 /PV2 input current (8.2A * 10 = 82)
                     val = 82
-                elif addr == 7:  # Inverter internal temperature (35°C * 10 = 350)
+                elif addr == 7:    # Inverter internal temperature (35°C * 10 = 350)
                     val = 350
-                elif addr == 8:  # Set the export power percentage (75% * 1 = 75)
+                elif addr == 8:    # Export power percentage (75% * 1 = 75)
                     val = 75
-                elif addr == 9:  # Pac L /Inverter current output power (1850W * 1 = 1850)
+                elif addr == 9:    # Pac L /Inverter current output power (1850W * 1 = 1850)
                     val = 1850
                 else:
-                    val = (i + 1) * 10  # Fallback for any other registers
+                    val = (i + 1) * 10
             payload.append((val >> 8) & 0xFF)
             payload.append(val & 0xFF)
         crc = compute_crc(payload)
@@ -164,7 +172,6 @@ def inverter_read():
         return jsonify({'frame': payload.hex().upper()})
     else:
         return jsonify({'error': 'unsupported function in sim'}), 400
-
 
 @app.route('/api/inverter/write', methods=['POST'])
 def inverter_write():
@@ -176,11 +183,10 @@ def inverter_write():
     hex_frame = j['frame']
     try:
         data = bytes.fromhex(hex_frame)
-    except Exception as e:
+    except Exception:
         return jsonify({'error': 'invalid hex'}), 400
 
     # Echo back the request as a successful write with correct CRC
-    # Recompute CRC to be safe
     if len(data) >= 6:
         core = data[:-2]
         crc = compute_crc(core)
@@ -189,7 +195,6 @@ def inverter_write():
         resp.append((crc >> 8) & 0xFF)
         return jsonify({'frame': resp.hex().upper()})
     return jsonify({'error': 'frame too short'}), 400
-
 
 @app.route('/api/inverter/config', methods=['POST'])
 def inverter_config():
@@ -205,13 +210,16 @@ def inverter_config():
             try:
                 addr = int(k)
                 SIM_REGISTERS[addr] = int(v)
-            except:
+            except Exception:
                 pass
     ex = j.get('exceptions')
-    if ex:
+    if ex is not None:
         SIM_EXCEPTIONS.clear()
         for a in ex:
-            SIM_EXCEPTIONS.add(int(a))
+            try:
+                SIM_EXCEPTIONS.add(int(a))
+            except Exception:
+                pass
     return jsonify({'status': 'ok', 'registers': SIM_REGISTERS, 'exceptions': list(SIM_EXCEPTIONS)})
 
 if __name__ == '__main__':

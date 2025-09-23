@@ -14,8 +14,8 @@
 
 WiFiConnector::WiFiConnector() {
     // Hardcoded credentials
-    ssid_ = "Sasith";
-    password_ = "ECD499C5";
+    ssid_ = "Senum";
+    password_ = "1234567891";
 }
 WiFiConnector::~WiFiConnector() {}
 

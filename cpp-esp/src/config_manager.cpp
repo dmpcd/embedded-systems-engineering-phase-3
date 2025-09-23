@@ -11,8 +11,8 @@ ConfigManager::ConfigManager(const char* config_file) {
     modbus_config_.retry_delay_ms = 1000;
 
     // Hardcoded API config
-    api_config_.inverter_base_url = "http://20.15.114.131:8080";
-    api_config_.upload_base_url = "http://192.168.1.152:8080";
+    api_config_.inverter_base_url = "http://10.10.29.30:8080";
+    api_config_.upload_base_url = "http://10.10.29.30:8080";
     api_config_.read_endpoint = "/api/inverter/read";
     api_config_.write_endpoint = "/api/inverter/write";
     api_config_.config_endpoint = "/api/inverter/config";
