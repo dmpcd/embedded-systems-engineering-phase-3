@@ -213,11 +213,10 @@ void EcoWattDevice::setup() {
 
     if (!uplink_packetizer_) {
         uplink_packetizer_ = new UplinkPacketizer(storage_, http_client_);
-        // prefer explicit upload endpoint; fall back to write endpoint for backwards compatibility
-        std::string upload_url = api_conf.upload_base_url + api_conf.upload_endpoint;
-        uplink_packetizer_->setCloudEndpoint(upload_url);
-        uplink_packetizer_->begin(15 * 60 * 1000); // Upload every 15 minutes
-        Logger::info("UplinkPacketizer initialized, upload interval: 15 minutes");
+        // Use the upload endpoint directly (should be a full URL)
+        uplink_packetizer_->setCloudEndpoint(api_conf.upload_endpoint);
+        uplink_packetizer_->begin(15 * 1000); // Upload every 15 seconds for demo
+        Logger::info("UplinkPacketizer initialized, upload interval: 15 seconds (demo mode)");
     }
 
     if (!scheduler_) {

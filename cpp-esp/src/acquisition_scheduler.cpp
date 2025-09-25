@@ -75,10 +75,10 @@ void AcquisitionScheduler::pollTask() {
             Logger::warn("Acquisition: register %d has invalid gain %f, using 1.0", reg, gain);
             gain = 1.0f;
         }
-        float final_value = (float)raw_value / gain;
-        storage_->appendSample(ts, reg, final_value);
-        
-        // Store in recent samples for printing
+    float final_value = (float)raw_value / gain;
+    storage_->appendSample(ts, reg, final_value);
+    Logger::debug("Acquisition: Register %d value: %f", reg, final_value);
+    // Store in recent samples for printing
         recentSamples_.push_back({ts, reg, final_value});
         if (recentSamples_.size() > 100) { // Keep last 100 samples
             recentSamples_.erase(recentSamples_.begin());

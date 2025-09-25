@@ -1,3 +1,4 @@
+
 #include "../include/config_manager.hpp"
 #include <Arduino.h>
 
@@ -10,16 +11,15 @@ ConfigManager::ConfigManager(const char* config_file) {
     modbus_config_.max_retries = 3;
     modbus_config_.retry_delay_ms = 1000;
 
-    // Hardcoded API config
-    api_config_.inverter_base_url = "http://10.10.29.30:8080";
-    api_config_.upload_base_url = "http://10.10.29.30:8080";
+    // Hardcoded API config (inverter data accessed via api_key only)
+    api_config_.inverter_base_url = "http://20.15.114.131:8080";
     api_config_.read_endpoint = "/api/inverter/read";
     api_config_.write_endpoint = "/api/inverter/write";
     api_config_.config_endpoint = "/api/inverter/config";
-    api_config_.upload_endpoint = "/api/upload";
+    api_config_.upload_endpoint = "http://192.168.1.4:8080/api/upload";
     api_config_.api_key = "NjhhZWIwNDU1ZDdmMzg3MzNiMTQ5YTFkOjY4YWViMDQ1NWQ3ZjM4NzMzYjE0OWExMw==";
 
-    // Hardcoded register configs
+    // Set correct gain values for each register
     register_configs_.clear();
     register_configs_.push_back({0, "Vac1_L1_Phase_voltage", "V", 10.0f, "Read"});
     register_configs_.push_back({1, "Iac1_L1_Phase_current", "A", 10.0f, "Read"});
@@ -31,6 +31,7 @@ ConfigManager::ConfigManager(const char* config_file) {
     register_configs_.push_back({7, "Inverter_internal_temperature", "°C", 10.0f, "Read"});
     register_configs_.push_back({8, "Export_power_percentage", "%", 1.0f, "Read/Write"});
     register_configs_.push_back({9, "Pac_L_Inverter_output_power", "W", 1.0f, "Read"});
+
 
     // Hardcoded acquisition config
     acquisition_config_.polling_interval_ms = 5000;
