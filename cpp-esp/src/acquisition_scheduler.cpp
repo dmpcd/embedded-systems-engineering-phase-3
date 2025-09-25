@@ -1,3 +1,4 @@
+// Arduino helpers for millis/delay
 #include <Arduino.h>
 #include "ticker_fallback.hpp"
 #include "../include/acquisition_scheduler.hpp"
@@ -5,6 +6,13 @@
 #include "../include/data_storage.hpp"
 #include "../include/config_manager.hpp"
 #include "../include/logger.hpp"
+// --- Heap/Stack debug print helper ---
+#include <Arduino.h>
+static void printMemoryStats(const char* tag) {
+    Logger::info("[MEM] %s | Free heap: %u bytes | Min heap: %u bytes", tag, ESP.getFreeHeap(), ESP.getMinFreeHeap());
+    char dummy;
+    Logger::info("[MEM] %s | Stack ptr: %p", tag, &dummy);
+}
 
 AcquisitionScheduler* AcquisitionScheduler::instance_ = nullptr;
 
@@ -48,6 +56,7 @@ void AcquisitionScheduler::loop() {
 
 void AcquisitionScheduler::pollTask() {
     if (!running_ || regList_.empty()) return;
+    printMemoryStats("AcqPollTask");
     for (uint8_t reg : regList_) {
         uint16_t raw_value = 0;
         // Try per-register retries before giving up on this register only
@@ -80,7 +89,7 @@ void AcquisitionScheduler::pollTask() {
     Logger::debug("Acquisition: Register %d value: %f", reg, final_value);
     // Store in recent samples for printing
         recentSamples_.push_back({ts, reg, final_value});
-        if (recentSamples_.size() > 100) { // Keep last 100 samples
+        if (recentSamples_.size() > 10) { // Keep only last 10 samples
             recentSamples_.erase(recentSamples_.begin());
         }
     }
@@ -100,23 +109,10 @@ void AcquisitionScheduler::pollTaskWrapper() {
 
 void AcquisitionScheduler::printTask() {
     if (recentSamples_.empty()) return;
-    
-    Logger::info("=== Buffer Output (%d samples) ===", recentSamples_.size());
-    
+    Logger::info("=== Buffer Output (all samples) ===");
     for (const auto& sample : recentSamples_) {
-        // Format timestamp
-        unsigned long ms = sample.timestamp;
-        unsigned long seconds = ms / 1000;
-        unsigned long minutes = seconds / 60;
-        unsigned long hours = minutes / 60;
-        char time_buf[32];
-        snprintf(time_buf, sizeof(time_buf), "%02lu:%02lu:%02lu.%03lu",
-                 hours % 24, minutes % 60, seconds % 60, ms % 1000);
-        
         RegisterConfig reg_config = config_->getRegisterConfig(sample.reg_addr);
-        Logger::info("%s | %s (0x%02X): %.2f %s (raw: %d)", 
-                    time_buf, reg_config.name.c_str(), sample.reg_addr, 
-                    sample.value, reg_config.unit.c_str(), (int)(sample.value * reg_config.gain));
+        Logger::info("Reg %d: %.2f %s", sample.reg_addr, sample.value, reg_config.unit.c_str());
     }
     
     Logger::info("=== End Buffer Output ===");

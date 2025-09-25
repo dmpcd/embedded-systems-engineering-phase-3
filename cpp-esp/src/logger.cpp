@@ -28,7 +28,7 @@ void Logger::begin(const LoggingConfig& cfg) {
 
 void Logger::write_log(Level level, const char* fmt, va_list args) {
     if (level < min_level_) return;
-    char buf[256];
+    char buf[128]; // Reduce buffer size for stack safety
     (void)vsnprintf(buf, sizeof(buf), fmt, args);
     const char* level_str = "INFO";
     switch (level) {

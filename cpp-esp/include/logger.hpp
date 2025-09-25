@@ -3,6 +3,7 @@
 
 #include <string>
 #include <cstdarg>
+#include <Arduino.h>
 #include "config_manager.hpp"
 
 class Logger {

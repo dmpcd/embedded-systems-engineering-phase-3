@@ -34,7 +34,7 @@ ConfigManager::ConfigManager(const char* config_file) {
 
 
     // Hardcoded acquisition config
-    acquisition_config_.polling_interval_ms = 5000;
+    acquisition_config_.polling_interval_ms = 5000; // 5 seconds
     acquisition_config_.minimum_registers = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
     acquisition_config_.background_polling = true;
 

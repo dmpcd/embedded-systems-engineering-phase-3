@@ -17,6 +17,18 @@
 #include "../include/http_client.hpp"
 #include "../include/logger.hpp"
 #include "../include/wifi_connector.hpp"
+// --- Heap/Stack debug print helper ---
+#ifdef ESP32
+#include <Arduino.h>
+#endif
+#include <Arduino.h>
+static void printMemoryStats(const char* tag) {
+#ifdef ESP32
+    Logger::info("[MEM] %s | Free heap: %u bytes | Min heap: %u bytes", tag, ESP.getFreeHeap(), ESP.getMinFreeHeap());
+#endif
+    char dummy;
+    Logger::info("[MEM] %s | Stack ptr: %p", tag, &dummy);
+}
 EcoWattDevice::EcoWattDevice() {}
 EcoWattDevice::~EcoWattDevice() {
     delete scheduler_;
@@ -251,6 +263,7 @@ void EcoWattDevice::setup() {
 
 void EcoWattDevice::loop() {
     // Main polling, control, and data acquisition loop
+    printMemoryStats("MainLoop");
     if (storage_) storage_->loop();
     if (scheduler_) scheduler_->loop();
     if (uplink_packetizer_) uplink_packetizer_->loop();
