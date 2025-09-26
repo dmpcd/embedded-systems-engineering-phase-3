@@ -1,3 +1,4 @@
+
 #include "ticker_fallback.hpp"
 #include <Arduino.h>
 #include <FS.h>
@@ -5,6 +6,11 @@
 #include "../include/data_storage.hpp"
 #include <string.h>
 #include <cstdio>
+
+// Public method to clear sample buffer
+void DataStorage::clearSamples() {
+    sample_buffer_.clear();
+}
 
 SampleBuffer::SampleBuffer(size_t max_samples) : max_samples_(max_samples), head_(0), tail_(0), full_(false) {
     buffer_ = new Sample[max_samples_];

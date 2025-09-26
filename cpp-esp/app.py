@@ -13,36 +13,27 @@ SIM_EXCEPTIONS = set()
 
 def decompress_delta_payload(data: bytes):
     """
-    Decompresses the binary delta-encoded payload from the device.
+    Decompresses the binary payload from the device.
     Format:
-      [timestamp_base (4 bytes, uint32, seconds)]
+      [timestamp (4 bytes, uint32)]
       [reg_addr (1 byte)]
-      [value_base (4 bytes, float32 LE)]
-      then repeating:
-      [delta_t (2 bytes, uint16, seconds)][delta_v (4 bytes, int32, value*100)]
+      [value (4 bytes, float32 LE)]
+      ... repeated for each sample ...
     """
     print(f"[DEBUG] decompress_delta_payload: received {len(data)} bytes")
-    if len(data) < 9:
+    sample_size = 4 + 1 + 4  # timestamp + reg_addr + value
+    if len(data) < sample_size:
         print("[DEBUG] decompress_delta_payload: data too short")
         return []
 
-    base_ts, base_reg, base_val = struct.unpack('<IBf', data[:9])
-    print(f"[DEBUG] decompress_delta_payload: base_ts={base_ts}, base_reg={base_reg}, base_val={base_val}")
-    samples = [{'timestamp': int(base_ts), 'reg_addr': base_reg, 'value': round(float(base_val), 3)}]
-
-    prev_ts = base_ts
-    prev_val = base_val
-
-    offset = 9
-    idx = 1
-    while offset + 6 <= len(data):
-        delta_t, delta_v_scaled = struct.unpack('<Hi', data[offset:offset+6])
-        new_ts = int(prev_ts + (delta_t * 1000))
-        new_val = float(prev_val + (delta_v_scaled / 100.0))
-        print(f"[DEBUG] decompress_delta_payload: sample {idx} delta_t={delta_t}, delta_v_scaled={delta_v_scaled}, new_ts={new_ts}, new_val={new_val}")
-        samples.append({'timestamp': new_ts, 'reg_addr': base_reg, 'value': round(new_val, 3)})
-        prev_ts, prev_val = new_ts, new_val
-        offset += 6
+    samples = []
+    offset = 0
+    idx = 0
+    while offset + sample_size <= len(data):
+        ts, reg_addr, value = struct.unpack('<IBf', data[offset:offset+sample_size])
+        print(f"[DEBUG] decompress_delta_payload: sample {idx}: ts={ts}, reg_addr={reg_addr}, value={value}")
+        samples.append({'timestamp': int(ts), 'reg_addr': reg_addr, 'value': round(float(value), 3)})
+        offset += sample_size
         idx += 1
     print(f"[DEBUG] decompress_delta_payload: total samples={len(samples)}")
     return samples

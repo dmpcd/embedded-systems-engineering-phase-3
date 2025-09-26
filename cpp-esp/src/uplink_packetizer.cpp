@@ -18,19 +18,17 @@
 // ---------- File-local helpers ----------
 
 static std::string bufToHex(const char* buf, size_t len) {
-    static const char hex_chars[] = "0123456789ABCDEF";
-    std::string out;
-    out.reserve(len * 2);
-    for (size_t i = 0; i < len; ++i) {
-        const unsigned char b = static_cast<unsigned char>(buf[i]);
-        out.push_back(hex_chars[(b >> 4) & 0x0F]);
-        out.push_back(hex_chars[b & 0x0F]);
-    }
-    return out;
+        static const char HEX_DIGITS[] = "0123456789ABCDEF";
+        std::string out;
+        for (size_t i = 0; i < len; ++i) {
+            const unsigned char b = static_cast<unsigned char>(buf[i]);
+            out.push_back(HEX_DIGITS[(b >> 4) & 0x0F]);
+            out.push_back(HEX_DIGITS[b & 0x0F]);
+        }
+        return out;
 }
 
-// If you ever need ms→ticks, prefer pdMS_TO_TICKS(ms) (already provided by FreeRTOS).
-// Do NOT redefine portTICK_PERIOD_MS to avoid redefinition warnings.
+// Prefer pdMS_TO_TICKS(ms) for sleeps; don't redefine portTICK_PERIOD_MS.
 
 // ---------- UplinkPacketizer ----------
 
@@ -63,55 +61,8 @@ void UplinkPacketizer::setCloudEndpoint(const std::string& url) {
     cloudUrl_ = url;
 }
 
-// Drain any staged /outbox_* files by uploading them chunked.
-// Returns true on full success; false if any chunk failed (so caller can retry later).
+// If you keep RAM-only uploads, this can just return true.
 bool UplinkPacketizer::drainOutbox_() {
-    if (!http_ || cloudUrl_.empty()) return false;
-
-    constexpr int MAX_OUTBOX = 16;
-    for (int i = 0; i < MAX_OUTBOX; ++i) {
-        char fname[40];
-        snprintf(fname, sizeof(fname), "/outbox_%d", i);
-
-        if (!LittleFS.exists(fname)) continue;
-
-        File f = LittleFS.open(fname, "r");
-        if (!f) continue;
-
-        size_t len = f.size();
-        if (len == 0) {
-            f.close();
-            LittleFS.remove(fname);
-            continue;
-        }
-
-        char* buf = static_cast<char*>(malloc(len));
-        if (!buf) {
-            f.close();
-            return false;
-        }
-
-        size_t readBytes = f.readBytes(buf, len);
-        f.close();
-
-        if (readBytes != len) {
-            free(buf);
-            // Corrupt/incomplete file; remove it to avoid being stuck forever.
-            LittleFS.remove(fname);
-            Logger::warn("UplinkPacketizer: outbox file '%s' read mismatch; removed", fname);
-            continue;
-        }
-
-        bool ok = chunkAndUpload(buf, len);
-        free(buf);
-
-        if (ok) {
-            LittleFS.remove(fname);
-        } else {
-            // Stop here; try again next interval.
-            return false;
-        }
-    }
     return true;
 }
 
@@ -122,12 +73,6 @@ void UplinkPacketizer::uploadTaskWrapper() {
 }
 
 void UplinkPacketizer::uploadTask() {
-    // Attempt to drain pending uploads before creating a new block.
-    if (!drainOutbox_()) {
-        Logger::warn("UplinkPacketizer: drainOutbox aborted due to upload failure; will retry next interval");
-        return;
-    }
-
     // 1) Pull recent samples from the ring buffer
     size_t cap = storage_ ? storage_->getBufferCapacity() : 0;
     if (cap == 0) return;
@@ -142,13 +87,15 @@ void UplinkPacketizer::uploadTask() {
     }
 
     size_t sampleCount = storage_->readLastSamples(static_cast<int>(toRead), sampleBuf, toRead);
+    Logger::info("[Uplink] sampleCount=%u", (unsigned)sampleCount);
     if (sampleCount == 0) {
+        Logger::warn("[Uplink] No samples available for upload.");
         free(sampleBuf);
         return;
     }
 
-    // 2) Compress samples: first raw, rest as deltas
-    size_t outBufSize = sampleCount * 8 + 16; // rough upper bound
+    // 2) Compress samples: encode [timestamp, reg_addr, value] for every sample
+    size_t outBufSize = sampleCount * (sizeof(uint32_t) + sizeof(uint8_t) + sizeof(float));
     Logger::debug("compressData called: sampleCount=%u, outBufSize=%u",
                   (unsigned)sampleCount, (unsigned)outBufSize);
 
@@ -167,29 +114,11 @@ void UplinkPacketizer::uploadTask() {
         return true;
     };
 
-    // Base sample (raw)
-    if (!write(&sampleBuf[0].timestamp, sizeof(uint32_t)) ||
-        !write(&sampleBuf[0].reg_addr,  sizeof(uint8_t))  ||
-        !write(&sampleBuf[0].value,     sizeof(float))) {
-        Logger::warn("UplinkPacketizer: failed to write base sample");
-        free(sampleBuf);
-        free(compressed);
-        return;
-    }
-
-    // Subsequent samples (deltas)
-    for (size_t i = 1; i < sampleCount; ++i) {
-        int32_t ts_delta = static_cast<int32_t>(sampleBuf[i].timestamp - sampleBuf[i - 1].timestamp);
-        if (ts_delta < 0) {
-            Logger::warn("UplinkPacketizer: timestamp not strictly increasing at sample %u", static_cast<unsigned>(i));
-            ts_delta = 0;
-        }
-        uint16_t delta_t = static_cast<uint16_t>(ts_delta / 1000); // seconds
-        float value_delta = sampleBuf[i].value - sampleBuf[i - 1].value;
-        int32_t delta_v = static_cast<int32_t>(value_delta * 100.0f); // scale by 100
-
-        if (!write(&delta_t, sizeof(uint16_t)) || !write(&delta_v, sizeof(int32_t))) {
-            Logger::warn("UplinkPacketizer: failed to write delta at sample %u", static_cast<unsigned>(i));
+    for (size_t i = 0; i < sampleCount; ++i) {
+        if (!write(&sampleBuf[i].timestamp, sizeof(uint32_t)) ||
+            !write(&sampleBuf[i].reg_addr,  sizeof(uint8_t))  ||
+            !write(&sampleBuf[i].value,     sizeof(float))) {
+            Logger::warn("UplinkPacketizer: failed to write sample %u", static_cast<unsigned>(i));
             free(sampleBuf);
             free(compressed);
             return;
@@ -197,15 +126,20 @@ void UplinkPacketizer::uploadTask() {
     }
 
     size_t compLen = outIdx;
+    Logger::info("[Uplink] Compressed payload length: %u", (unsigned)compLen);
 
-    // Debug: print compressed payload as hex
+    // Print first 24 bytes for backend cross-check
+    size_t debugLen = (compLen < 24) ? compLen : 24;
+    Logger::info("[Uplink] Compressed payload first 24 bytes: %s",
+                 bufToHex(compressed, debugLen).c_str());
+
+    // Optional: full payload hex (careful: large logs)
     Logger::debug("Compressed payload (%u bytes): %s",
                   static_cast<unsigned>(compLen),
                   bufToHex(compressed, compLen).c_str());
 
-    // 3) Encrypt (stub)
-    constexpr size_t ENC_MAX = 2048;
-    char* encrypted = static_cast<char*>(malloc(ENC_MAX));
+    // 3) Encrypt (stub) — keep buffer >= compLen
+    char* encrypted = static_cast<char*>(malloc(compLen));
     if (!encrypted) {
         Logger::warn("UplinkPacketizer: failed to allocate encrypted buffer");
         free(sampleBuf);
@@ -213,7 +147,7 @@ void UplinkPacketizer::uploadTask() {
         return;
     }
     size_t encLen = 0;
-    encryptData(compressed, compLen, encrypted, ENC_MAX, encLen);
+    encryptData(compressed, compLen, encrypted, compLen, encLen);
 
     // 4) MAC (stub)
     constexpr size_t MAC_MAX = 64;
@@ -228,26 +162,10 @@ void UplinkPacketizer::uploadTask() {
     size_t macLen = 0;
     computeMAC(encrypted, encLen, mac, MAC_MAX, macLen);
 
-    // 5) Stage payload to /outbox_*
-    constexpr int MAX_OUTBOX = 16;
-    for (int i = 0; i < MAX_OUTBOX; ++i) {
-        char fname[40];
-        snprintf(fname, sizeof(fname), "/outbox_%d", i);
-        if (LittleFS.exists(fname)) continue; // find first empty slot
-
-        File f = LittleFS.open(fname, "w");
-        if (!f) continue;
-
-        size_t written = f.write(reinterpret_cast<const uint8_t*>(encrypted), encLen);
-        f.close();
-
-        if (written != encLen) {
-            // If we couldn't fully write the payload, remove the partial file.
-            LittleFS.remove(fname);
-            Logger::warn("UplinkPacketizer: failed to stage payload to '%s'", fname);
-        }
-        break;
-    }
+    // 5) Direct upload from RAM
+    Logger::info("[Uplink] Upload payload (%u bytes): %s",
+                 (unsigned)encLen, bufToHex(encrypted, encLen).c_str());
+    (void)chunkAndUpload(encrypted, encLen);
 
     free(sampleBuf);
     free(compressed);
@@ -261,7 +179,7 @@ void UplinkPacketizer::encryptData(const char* inBuf, size_t inLen,
     Logger::debug("encryptData called: inLen=%u, outBufSize=%u",
                   (unsigned)inLen, (unsigned)outBufSize);
 
-    // Milestone 3 Stub: Just copy the data.
+    // Stub: copy through
     if (outBufSize >= inLen) {
         memcpy(outBuf, inBuf, inLen);
         outLen = inLen;
@@ -275,8 +193,7 @@ void UplinkPacketizer::computeMAC(const char* /*inBuf*/, size_t inLen,
                                   size_t& outLen) {
     Logger::debug("computeMAC called: inLen=%u, outBufSize=%u",
                   (unsigned)inLen, (unsigned)outBufSize);
-
-    // Milestone 3 Stub: Do nothing.
+    // Stub: none
     outLen = 0;
 }
 
@@ -298,17 +215,19 @@ bool UplinkPacketizer::chunkAndUpload(const char* data, size_t len) {
         constexpr int MAX_RETRIES = 3;
         bool success = false;
 
-        Logger::info("[Uplink] Sending chunk to backend: endpoint=%s, offset=%u, chunk_size=%u", cloudUrl_.c_str(), (unsigned)offset, (unsigned)thisChunk);
+        Logger::info("[Uplink] Sending chunk: endpoint=%s, offset=%u, size=%u",
+                     cloudUrl_.c_str(), (unsigned)offset, (unsigned)thisChunk);
 
         while (attempt < MAX_RETRIES && !success) {
             EcoHttpResponse resp =
                 http_->post(cloudUrl_.c_str(), data + offset, thisChunk, "application/octet-stream");
-            Logger::debug("[Uplink] Attempt %d: status_code=%d, success=%d", attempt + 1, resp.status_code, resp.isSuccess());
+            Logger::debug("[Uplink] Attempt %d: status_code=%d, success=%d",
+                          attempt + 1, resp.status_code, resp.isSuccess());
             success = resp.isSuccess();
             ++attempt;
 
             if (!success && attempt < MAX_RETRIES && resp.status_code == 0) {
-                Logger::warn("[Uplink] Connection failure, retrying after delay...");
+                Logger::warn("[Uplink] Connection failure, retrying...");
                 vTaskDelay(pdMS_TO_TICKS(200));
             }
         }
@@ -319,7 +238,8 @@ bool UplinkPacketizer::chunkAndUpload(const char* data, size_t len) {
             return false; // abort whole upload; caller will retry later
         }
 
-        Logger::info("[Uplink] Chunk upload successful: offset=%u, size=%u", (unsigned)offset, (unsigned)thisChunk);
+        Logger::info("[Uplink] Chunk upload OK: offset=%u, size=%u",
+                     (unsigned)offset, (unsigned)thisChunk);
         offset += thisChunk;
     }
 

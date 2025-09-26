@@ -7,7 +7,6 @@
 #include "../include/config_manager.hpp"
 #include "../include/logger.hpp"
 // --- Heap/Stack debug print helper ---
-#include <Arduino.h>
 static void printMemoryStats(const char* tag) {
     Logger::info("[MEM] %s | Free heap: %u bytes | Min heap: %u bytes", tag, ESP.getFreeHeap(), ESP.getMinFreeHeap());
     char dummy;
@@ -26,6 +25,10 @@ void AcquisitionScheduler::begin(uint32_t interval_ms) {
     pollInterval_ = interval_ms;
     pollTicker_.interval(pollInterval_);
     printTicker_.interval(printInterval_);
+    // Ensure regList_ is initialized with all registers if empty
+    if (regList_.empty()) {
+        regList_ = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    }
     if (pollInterval_ > 0) {
         running_ = true;
         pollTicker_.start();
@@ -57,9 +60,12 @@ void AcquisitionScheduler::loop() {
 void AcquisitionScheduler::pollTask() {
     if (!running_ || regList_.empty()) return;
     printMemoryStats("AcqPollTask");
+    // Clear sample buffer before each acquisition cycle to avoid accumulation
+    storage_->clearSamples();
+    Logger::info("Acquisition loop: regList_ size=%u", (unsigned)regList_.size());
     for (uint8_t reg : regList_) {
+        Logger::info("Acquisition loop: reg=%d", reg);
         uint16_t raw_value = 0;
-        // Try per-register retries before giving up on this register only
         ModbusConfig mb = config_->getModbusConfig();
         int tries = mb.max_retries ? mb.max_retries : 3;
         int attempt = 0;
@@ -74,9 +80,8 @@ void AcquisitionScheduler::pollTask() {
         }
         if (!ok) {
             Logger::warn("Acquisition: Failed to read register %d after %d attempts. Skipping.", reg, tries);
-            continue; // store other registers even if this one failed
+            continue;
         }
-
         uint32_t ts = millis();
         RegisterConfig reg_config = config_->getRegisterConfig(reg);
         float gain = reg_config.gain;
@@ -84,12 +89,11 @@ void AcquisitionScheduler::pollTask() {
             Logger::warn("Acquisition: register %d has invalid gain %f, using 1.0", reg, gain);
             gain = 1.0f;
         }
-    float final_value = (float)raw_value / gain;
-    storage_->appendSample(ts, reg, final_value);
-    Logger::debug("Acquisition: Register %d value: %f", reg, final_value);
-    // Store in recent samples for printing
+        float final_value = (float)raw_value / gain;
+        storage_->appendSample(ts, reg, final_value);
+        Logger::debug("Acquisition: Register %d value: %f", reg, final_value);
         recentSamples_.push_back({ts, reg, final_value});
-        if (recentSamples_.size() > 10) { // Keep only last 10 samples
+        if (recentSamples_.size() > 10) {
             recentSamples_.erase(recentSamples_.begin());
         }
     }

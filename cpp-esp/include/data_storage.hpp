@@ -1,3 +1,4 @@
+    void clearSamples();
 #pragma once
 #include "ticker_fallback.hpp"
 #include "types.hpp"
@@ -38,6 +39,7 @@ public:
     int querySamplesByTime(uint32_t start_ts, uint32_t end_ts, char* outBuf, size_t outBufSize);    
     void loop();
     size_t getBufferCapacity() const { return sample_buffer_.getMaxSamples(); }
+    void clearSamples();
 
 private:
     const char* filename;

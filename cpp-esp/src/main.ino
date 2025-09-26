@@ -17,6 +17,7 @@ void setup() {
     if (!LittleFS.exists("/config")) LittleFS.mkdir("/config");
     if (!LittleFS.exists("/data")) LittleFS.mkdir("/data");
     if (!LittleFS.exists("/logs")) LittleFS.mkdir("/logs");
+    if (!LittleFS.exists("/littlefs")) LittleFS.mkdir("/littlefs");
     if (!LittleFS.exists("/config/config.json")) {
         File f = LittleFS.open("/config/config.json", "w");
         f.print("{\n  \"wifi\": {\n    \"ssid\": \"Senum's iPhone\",\n    \"password\": \"1234567891\"\n  }\n}\n");
