@@ -75,6 +75,7 @@ conan.lock
 
 # vcpkg
 vcpkg_installed/
+vcpkg/
 
 # OS specific
 .DS_Store
