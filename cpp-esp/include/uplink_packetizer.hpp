@@ -18,6 +18,7 @@ public:
     void loop();
 
 private:
+    bool drainOutbox_();
     Ticker uploadTicker_;
     uint32_t uploadInterval_ = 60000;
          std::string cloudUrl_;

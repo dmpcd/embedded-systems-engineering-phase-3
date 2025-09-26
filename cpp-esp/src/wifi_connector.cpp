@@ -14,8 +14,8 @@
 
 WiFiConnector::WiFiConnector() {
     // Hardcoded credentials
-    ssid_ = "SLT-FIBER-4G.";
-    password_ = "210210210a";
+    ssid_ = "Senum";
+    password_ = "1234567891";
 }
 WiFiConnector::~WiFiConnector() {}
 

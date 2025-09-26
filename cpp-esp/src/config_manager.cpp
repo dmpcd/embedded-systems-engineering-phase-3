@@ -16,7 +16,7 @@ ConfigManager::ConfigManager(const char* config_file) {
     api_config_.read_endpoint = "/api/inverter/read";
     api_config_.write_endpoint = "/api/inverter/write";
     api_config_.config_endpoint = "/api/inverter/config";
-    api_config_.upload_endpoint = "http://192.168.1.4:8080/api/upload";
+    api_config_.upload_endpoint = "http://172.20.10.10:8080/api/upload";
     api_config_.api_key = "NjhhZWIwNDU1ZDdmMzg3MzNiMTQ5YTFkOjY4YWViMDQ1NWQ3ZjM4NzMzYjE0OWExMw==";
 
     // Set correct gain values for each register
