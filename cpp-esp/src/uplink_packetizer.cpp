@@ -209,7 +209,7 @@ void UplinkPacketizer::uploadTask() {
     size_t macLen = 0;
     computeMAC(encrypted, encLen, mac, MAC_MAX, macLen);
 
-    // 5) Direct upload from RAM
+
     // First, upload benchmark metadata as JSON
     if (http_ && !cloudUrl_.empty()) {
     EcoHttpResponse metaResp = http_->post((cloudUrl_ + "/meta").c_str(), benchmarkJson.c_str(), strlen(benchmarkJson.c_str()), "application/json");
