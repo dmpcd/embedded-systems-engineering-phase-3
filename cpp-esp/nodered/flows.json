@@ -8,11 +8,133 @@
         "env": []
     },
     {
+        "id": "ui_base_1",
+        "type": "ui_base",
+        "theme": {
+            "name": "theme-light",
+            "lightTheme": {
+                "default": "#0094CE",
+                "baseColor": "#FFFFFF",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif",
+                "edited": true,
+                "reset": false
+            }
+        },
+        "site": {
+            "name": "EcoWatt",
+            "hideToolbar": "false",
+            "allowSwipe": "false",
+            "lockMenu": "false",
+            "allowTempTheme": "true",
+            "dateFormat": "DD/MM/YYYY",
+            "sizes": {
+                "sx": 48,
+                "sy": 48,
+                "gx": 6,
+                "gy": 6,
+                "cx": 6,
+                "cy": 6
+            }
+        }
+    },
+    {
+        "id": "ui_tab_eco",
+        "type": "ui_tab",
+        "name": "EcoWatt Cloud",
+        "icon": "dashboard",
+        "order": 1,
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "ui_grp_live",
+        "type": "ui_group",
+        "name": "Live",
+        "tab": "ui_tab_eco",
+        "order": 1,
+        "disp": true,
+        "width": "12",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "ui_grp_bm",
+        "type": "ui_group",
+        "name": "Benchmarks",
+        "tab": "ui_tab_eco",
+        "order": 2,
+        "disp": true,
+        "width": "12",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "bde1a7993f4f6b71",
+        "type": "ui_base",
+        "theme": {
+            "name": "theme-light",
+            "lightTheme": {
+                "default": "#0094CE",
+                "baseColor": "#FFFFFF",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif",
+                "edited": true,
+                "reset": false
+            }
+        },
+        "site": {
+            "name": "EcoWatt",
+            "hideToolbar": "false",
+            "allowSwipe": "false",
+            "lockMenu": "false",
+            "allowTempTheme": "true",
+            "dateFormat": "DD/MM/YYYY",
+            "sizes": {
+                "sx": 48,
+                "sy": 48,
+                "gx": 6,
+                "gy": 6,
+                "cx": 6,
+                "cy": 6
+            }
+        }
+    },
+    {
+        "id": "0f59f1f5ef4d5a1b",
+        "type": "ui_tab",
+        "name": "EcoWatt Cloud",
+        "icon": "dashboard",
+        "order": 1,
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "6f0a40b7e4f0f3e3",
+        "type": "ui_group",
+        "name": "Live",
+        "tab": "0f59f1f5ef4d5a1b",
+        "order": 1,
+        "disp": true,
+        "width": "12",
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "f3a2b1a2070e0b33",
+        "type": "ui_group",
+        "name": "Benchmarks",
+        "tab": "0f59f1f5ef4d5a1b",
+        "order": 2,
+        "disp": true,
+        "width": "12",
+        "collapse": false,
+        "className": ""
+    },
+    {
         "id": "395ea444866a6418",
         "type": "http in",
         "z": "85ef41f94701b145",
         "name": "Device Upload Endpoint",
-        "url": "/api/upload",
+        "url": "api/flask_push",
         "method": "post",
         "upload": false,
         "swaggerDoc": "",
@@ -36,7 +158,7 @@
         "initialize": "",
         "finalize": "",
         "libs": [],
-        "x": 460,
+        "x": 480,
         "y": 260,
         "wires": [
             [
